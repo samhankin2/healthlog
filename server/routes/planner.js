@@ -18,7 +18,7 @@ import { deletePhoto, photoFile, readRawBody, savePhoto } from '../lib/planner/p
 import { historyPayload, parseReviewLine, snooze } from '../lib/planner/insights.js'
 import { plansList, setPlanNights, startPlan } from '../lib/planner/plans.js'
 import fs from 'node:fs'
-import { addItem, clearChecked, removeItem, setShoppingRange, shoppingLists, shoppingPayload, updateItem } from '../lib/planner/shopping.js'
+import { addItem, clearChecked, removeItem, setShoppingRange, shoppingLists, shoppingPayload, suggestUsual, updateItem } from '../lib/planner/shopping.js'
 
 /** The caller and their household id; use at the top of every planner route. */
 export function plannerContext(req) {
@@ -471,6 +471,13 @@ export function registerPlannerRoutes(router) {
       section: body.section ?? null,
     })
     sendJson(res, 201, { ok: true, item })
+  })
+
+  // A meal we've never shopped for: its ingredients from AI, saved as its usual (or what's saved already).
+  router.post('/api/planner/shopping/usual/:dishId', async ({ req, res, params }) => {
+    const { db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    sendJson(res, 200, { ok: true, usual: await suggestUsual(db, householdId, params.dishId, body.optionIds ?? []) })
   })
 
   router.put('/api/planner/shopping/items/:id', async ({ req, res, params }) => {

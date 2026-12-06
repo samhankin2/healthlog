@@ -783,6 +783,20 @@ async function runShopping({ sam, chloe, alex, palak, cabbage, curry }) {
   eq('shop: item from another household 404', (await api('PUT', `/api/planner/shopping/items/${zorb.id}`, { token: alex, body: { checked: true } })).status, 404)
   eq('shop: outsiders see an empty list', (await api('GET', `/api/planner/shopping?week=${WEEK}`, { token: alex })).json?.items, [])
 
+  // The usual, first time: from AI (mocked), saved, then ours once added
+  const suggest = (token, dishId) => api('POST', `/api/planner/shopping/usual/${dishId}`, { token, body: { optionIds: [] } })
+  r = await suggest(sam, cabbage.id)
+  eq('usual: a new meal gets ingredients from AI', [r.status, r.json?.usual?.map((u) => u.name).sort(), r.json?.usual?.every((u) => u.ai)], [200, ['Garlic', 'Onion'], true])
+  await api('PUT', `/api/planner/slots/${day(4)}`, { token: sam, body: { dishId: cabbage.id } })
+  r = await api('GET', `/api/planner/shopping?week=${WEEK}`, { token: chloe })
+  eq('usual: saved, so the list shows it without asking again', r.json?.usual?.[cabbage.id]?.map((u) => u.name).sort(), ['Garlic', 'Onion'])
+  await add(sam, { name: 'Garlic', dishId: cabbage.id })
+  r = await suggest(chloe, cabbage.id)
+  eq('usual: added to a list, it is ours', r.json?.usual?.map((u) => [u.name, u.ai]).sort(), [['Garlic', false], ['Onion', true]])
+  eq('usual: a meal we already shop for is not re-asked', (await suggest(sam, curry.id)).json?.usual?.map((u) => u.name).sort(), ['Coriander', 'Tinned tomatoes', 'onions'])
+  eq('usual: another household’s meal 404', (await suggest(alex, cabbage.id)).status, 404)
+  await api('DELETE', `/api/planner/slots/${day(4)}`, { token: sam })
+
   // Sections loaded from the Notes (admin)
   const s = spawnSync(process.execPath, [CLI, 'planner', 'sections', '--email', 'sam@example.com'], {
     env: { ...process.env, DATA_DIR: dataDir }, encoding: 'utf8', input: JSON.stringify([{ name: 'Leeks', section: 'market' }, { name: 'x', section: 'nowhere' }]),

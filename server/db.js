@@ -676,6 +676,7 @@ export function migrate(db) {
   })
   addColumns(db, 'dish_ratings', { source: "TEXT NOT NULL DEFAULT 'estimate'" }) // estimate (rated from memory) | review (from a cook)
   addColumns(db, 'dishes', { cover_photo_id: 'TEXT' })
+  addColumns(db, 'dish_usual_items', { source: "TEXT NOT NULL DEFAULT 'added'" }) // added (put on a list for the meal) | ai (suggested, never added yet)
   migrateRatingWantsToList(db)
 }
 

@@ -135,11 +135,77 @@ export function shoppingPayload(db, householdId, week) {
   const usual = {}
   for (const dishId of new Set(nights.map((n) => n.dishId))) {
     usual[dishId] = db
-      .prepare('SELECT name, qty FROM dish_usual_items WHERE dish_id = ? ORDER BY updated_at DESC, name LIMIT 30')
+      .prepare('SELECT name, qty, source FROM dish_usual_items WHERE dish_id = ? ORDER BY updated_at DESC, name LIMIT 30')
       .all(dishId)
-      .map((u) => ({ name: u.name, qty: u.qty ?? null }))
+      .map(usualPayload)
   }
   return { week, to, items, nights, usual }
+}
+
+const usualPayload = (u) => ({ name: u.name, qty: u.qty ?? null, ai: u.source === 'ai' })
+
+/* ------------------------------------------------------------------ */
+/* The usual, first time: ingredients from AI, then saved              */
+/* ------------------------------------------------------------------ */
+
+const USUAL_SYSTEM = [
+  'You write the shopping list for one home-cooked dinner for two adults in Melbourne, Australia.',
+  'List the ingredients to buy for the dish as it is usually made at home: the main ingredients, fresh produce and herbs,',
+  'plus sauces or pastes the dish specifically needs. Leave out water, salt, pepper and cooking oil.',
+  'Use Australian names (capsicum, coriander, spring onion, zucchini). Keep names short, with no brand names.',
+  'qty is a short amount to buy for two ("2", "500g", "1 bunch", "1 tin") or null when it is obvious.',
+  'At most 15 items. JSON: {"items":[{"name":"Onion","qty":"2"}]}',
+].join('\n')
+
+/** Offline stand-in, used only when AI is mocked: a few ingredients from the words in the name. */
+function mockUsual(user) {
+  const t = String(user).toLowerCase()
+  const items = [{ name: 'Onion', qty: '1' }, { name: 'Garlic', qty: null }]
+  if (/curry|dal|palak/.test(t)) items.push({ name: 'Tinned tomatoes', qty: '1 tin' }, { name: 'Coriander', qty: '1 bunch' })
+  if (/rice/.test(t)) items.push({ name: 'Rice', qty: null })
+  return { items }
+}
+
+/**
+ * What a meal usually needs. If we have never shopped for it, ask AI once
+ * and save its list (marked as suggested), so the next time it is planned
+ * the same ingredients are there without asking again. Adding one to a list
+ * makes it ours. Returns [] when AI can't answer; nothing is saved then.
+ */
+export async function suggestUsual(db, householdId, dishId, optionIds = []) {
+  const dish = findDish(db, householdId, dishId)
+  const saved = () =>
+    db.prepare('SELECT name, qty, source FROM dish_usual_items WHERE dish_id = ? ORDER BY updated_at DESC, name LIMIT 30').all(dishId).map(usualPayload)
+  const have = saved()
+  if (have.length) return have
+
+  const ids = Array.isArray(optionIds) ? optionIds.filter((x) => typeof x === 'string').slice(0, 4) : []
+  const options = ids.length
+    ? db.prepare(`SELECT name FROM dish_options WHERE dish_id = ? AND id IN (${ids.map(() => '?').join(',')}) ORDER BY position`).all(dishId, ...ids).map((o) => o.name)
+    : []
+  const lines = [`Dish: ${dish.name}${options.length ? ` (${options.join(', ')})` : ''}`]
+  if (dish.tips) lines.push(`Our notes: ${String(dish.tips).slice(0, 300)}`)
+  const res = await askJson({ system: USUAL_SYSTEM, user: lines.join('\n'), mock: mockUsual, timeoutMs: 25000 })
+  if (!res.ok || !Array.isArray(res.data?.items)) return []
+
+  const seen = new Set()
+  const clean = []
+  for (const it of res.data.items) {
+    const name = String(it?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 80)
+    const key = itemKey(name)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    const qty = it?.qty === null || it?.qty === undefined ? null : String(it.qty).trim().slice(0, 30) || null
+    clean.push({ name: name.replace(/^./, (c) => c.toUpperCase()), key, qty })
+    if (clean.length >= 15) break
+  }
+  withTx(db, () => {
+    // Someone may have added things for this meal while AI was thinking: theirs win.
+    if (db.prepare('SELECT 1 FROM dish_usual_items WHERE dish_id = ?').get(dishId)) return
+    const insert = db.prepare("INSERT OR IGNORE INTO dish_usual_items (household_id, dish_id, name_key, name, qty, source) VALUES (?, ?, ?, ?, ?, 'ai')")
+    for (const it of clean) insert.run(householdId, dishId, it.key, it.name, it.qty)
+  })
+  return saved()
 }
 
 /**
@@ -185,8 +251,8 @@ export async function addItem(db, householdId, user, { week, name, qty = null, d
     // Next time this meal is on the plan, this is part of "the usual".
     if (dishId) {
       db.prepare(
-        `INSERT INTO dish_usual_items (household_id, dish_id, name_key, name, qty) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(dish_id, name_key) DO UPDATE SET name = excluded.name, qty = excluded.qty, updated_at = datetime('now')`,
+        `INSERT INTO dish_usual_items (household_id, dish_id, name_key, name, qty, source) VALUES (?, ?, ?, ?, ?, 'added')
+         ON CONFLICT(dish_id, name_key) DO UPDATE SET name = excluded.name, qty = excluded.qty, source = 'added', updated_at = datetime('now')`,
       ).run(householdId, dishId, key, clean, amount)
     }
     return itemPayload(db.prepare('SELECT * FROM shopping_items WHERE list_id = ? AND name_key = ?').get(list.id, key))

@@ -1107,10 +1107,11 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   `shopping_items` (`name`, `name_key` unique per list, `section`
   market|cold|ambient, `qty` text, `dish_ids` JSON, `checked`),
   `item_sections` (remembered per household; `source` guess|set) and
-  `dish_usual_items` (what a meal needed last time).
+  `dish_usual_items` (what a meal needed last time; `source` added|ai).
   ```
   GET    /api/planner/shopping?week=YYYY-MM-DD -> { week, items[], nights:[{ entryId, date, dishId, optionIds }],
-                                                    usual:{ <dishId>: [{ name, qty }] } }
+                                                    usual:{ <dishId>: [{ name, qty, ai }] } }
+  POST   /api/planner/shopping/usual/:dishId { optionIds? } -> { usual:[{ name, qty, ai }] }   # never shopped for: AI, saved
   POST   /api/planner/shopping/items { week, name, qty?, dishId?, section? } -> 201 { item }
   PUT    /api/planner/shopping/items/:id { checked?, qty?, section? } -> { item }
   DELETE /api/planner/shopping/items/:id[?dishId=] -> { item|null }   # with dishId: only that meal's claim
@@ -1124,6 +1125,11 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   a word list (packaging and pantry words first, so "tinned tomatoes" is
   Ambient; fridge, freezer and fresh produce are Cold) → AI → Ambient. Market
   is never guessed. Adding an item for a meal saves it to that meal's usuals.
+  A meal with no usuals yet gets its ingredients from AI (§7) once: they are
+  saved as its usuals with `source` ai (`ai: true`), so the same list is
+  offered every time without asking again, and become `added` when put on a
+  list. They are offered as pre-ticked suggestions; nothing goes on a list
+  until we add it. AI unavailable: nothing is saved and the builder is empty.
   `cli.js planner sections --email` (or `scripts/hl planner-sections EMAIL`)
   loads known sections from JSON on stdin.
 - **Parse** saves nothing: it proposes nights for the client to confirm. Text
@@ -1382,11 +1388,12 @@ that the frontend can read.
 ### Planner AI tasks
 
 The meal planner's AI tasks (matching typed meals, parsing reviews, suggesting
-tags, guessing shopping sections) use `askJson()` in `server/ai.js`: **one**
+tags, guessing shopping sections, a new meal's ingredients) use `askJson()` in `server/ai.js`: **one**
 model (`AI_PLANNER_MODEL`, default model A) with the same Groq fallback, strict
 JSON out, never throws. Each task supplies its own mock for `AI_MOCK` runs and
 has a non-AI fallback, and every AI result is confirmed by the user before it
-is saved.
+is saved. (A meal's AI ingredients are the one exception: saved as suggestions,
+marked `ai`, so they are not asked for again; they reach a list only when added.)
 
 ## 8. Frontend contract
 
