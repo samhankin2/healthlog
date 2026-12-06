@@ -18,6 +18,9 @@ import { deletePhoto, photoFile, readRawBody, savePhoto } from '../lib/planner/p
 import { historyPayload, parseReviewLine, snooze } from '../lib/planner/insights.js'
 import { plansList, setPlanNights, startPlan } from '../lib/planner/plans.js'
 import fs from 'node:fs'
+import {
+  addFlavours, addLunchNote, clearLunch, flavourDetail, lunchesForShopping, lunchesPayload, removeLunchNote, setLunch, setOfficeDays, suggestLunches, suggestSides, updateFlavour,
+} from '../lib/planner/chicken.js'
 import { addItem, clearChecked, removeItem, setShoppingRange, shoppingLists, shoppingPayload, suggestUsual, updateItem } from '../lib/planner/shopping.js'
 
 /** The caller and their household id; use at the top of every planner route. */
@@ -425,8 +428,9 @@ export function registerPlannerRoutes(router) {
   /* ---------- shopping (M5) ---------- */
 
   router.get('/api/planner/shopping', async ({ req, res, query }) => {
-    const { db, householdId } = plannerContext(req)
-    sendJson(res, 200, { ok: true, ...shoppingPayload(db, householdId, requireDay(query?.get('week'), 'week')) })
+    const { user, db, householdId } = plannerContext(req)
+    const payload = shoppingPayload(db, householdId, requireDay(query?.get('week'), 'week'))
+    sendJson(res, 200, { ok: true, ...payload, lunches: lunchesForShopping(db, householdId, user, payload.week, payload.to) })
   })
 
   /* ---------- meal plans: start one any night ---------- */
@@ -494,5 +498,74 @@ export function registerPlannerRoutes(router) {
   router.delete('/api/planner/shopping/checked', async ({ req, res, query }) => {
     const { db, householdId } = plannerContext(req)
     sendJson(res, 200, { ok: true, cleared: clearChecked(db, householdId, requireDay(query?.get('week'), 'week')) })
+  })
+
+  /* ---------- the chicken portal: lunches, flavours, sides, experiments ---------- */
+  const todayOf = (value) => (value ? requireDay(value, 'today') : null)
+
+  router.get('/api/planner/chicken', async ({ req, res, query }) => {
+    const { user, db, householdId } = plannerContext(req)
+    sendJson(res, 200, { ok: true, ...lunchesPayload(db, householdId, user, String(query?.get('from') ?? ''), String(query?.get('to') ?? ''), todayOf(query?.get('today'))) })
+  })
+
+  router.put('/api/planner/chicken/office-days', async ({ req, res }) => {
+    const { user, db } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    sendJson(res, 200, { ok: true, officeDays: setOfficeDays(db, user.id, body.days) })
+  })
+
+  router.post('/api/planner/chicken/flavours', async ({ req, res }) => {
+    const { db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    sendJson(res, 201, { ok: true, ids: addFlavours(db, householdId, body.text, body.status ?? 'have') })
+  })
+
+  router.get('/api/planner/chicken/flavours/:id', async ({ req, res, params, query }) => {
+    const { db, householdId } = plannerContext(req)
+    sendJson(res, 200, { ok: true, flavour: flavourDetail(db, householdId, params.id, todayOf(query?.get('today'))) })
+  })
+
+  router.put('/api/planner/chicken/flavours/:id', async ({ req, res, params }) => {
+    const { db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    const patch = { name: body.name, status: body.status, stars: body.stars, sides: body.sides, archived: body.archived }
+    sendJson(res, 200, { ok: true, flavour: updateFlavour(db, householdId, params.id, patch, todayOf(body.today)) })
+  })
+
+  router.post('/api/planner/chicken/flavours/:id/sides', async ({ req, res, params }) => {
+    const { db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    sendJson(res, 200, { ok: true, ...(await suggestSides(db, householdId, params.id, { more: Boolean(body.more), today: todayOf(body.today) })) })
+  })
+
+  router.post('/api/planner/chicken/flavours/:id/notes', async ({ req, res, params }) => {
+    const { user, db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    addLunchNote(db, householdId, user, params.id, body.body)
+    sendJson(res, 201, { ok: true, flavour: flavourDetail(db, householdId, params.id, todayOf(body.today)) })
+  })
+
+  router.delete('/api/planner/chicken/notes/:id', async ({ req, res, params }) => {
+    const { db, householdId } = plannerContext(req)
+    removeLunchNote(db, householdId, params.id)
+    sendJson(res, 200, { ok: true })
+  })
+
+  router.put('/api/planner/chicken/lunches/:date', async ({ req, res, params }) => {
+    const { user, db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    sendJson(res, 200, { ok: true, lunch: setLunch(db, householdId, user, params.date, body) })
+  })
+
+  router.delete('/api/planner/chicken/lunches/:date', async ({ req, res, params }) => {
+    const { user, db } = plannerContext(req)
+    clearLunch(db, user, params.date)
+    sendJson(res, 200, { ok: true })
+  })
+
+  router.post('/api/planner/chicken/suggest', async ({ req, res }) => {
+    const { user, db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    sendJson(res, 200, { ok: true, ...(await suggestLunches(db, householdId, user, String(body.from ?? ''), String(body.to ?? ''), todayOf(body.today))) })
   })
 }

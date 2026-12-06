@@ -1132,6 +1132,35 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   until we add it. AI unavailable: nothing is saved and the builder is empty.
   `cli.js planner sections --email` (or `scripts/hl planner-sections EMAIL`)
   loads known sections from JSON on stdin.
+- **Chicken and lunches** (the mealplan "Chicken" tab) — office lunches,
+  one person's each: mostly chicken and rice in one of our flavours plus a
+  side (a salad or any veg dish that suits it: chicken tikka goes with a
+  cauliflower curry), or "something else" in our words. Tables
+  `lunch_settings` (per user: `office_days` JSON weekday numbers, 0 = Monday),
+  `lunch_flavours` (household: `name`, `sides` JSON `[{ name, ai }]`, `status`
+  have|try, `stars` 1-5, `archived_at`), `lunch_notes` (a flavour's
+  experiment log) and `lunch_entries` (per user and date: `kind`
+  chicken|other, `flavour_id`, `side`, `note`).
+  ```
+  GET    /api/planner/chicken?from&to[&today] -> { from, to, officeDays, flavours[], lunches[] }   # 1-42 days
+  PUT    /api/planner/chicken/office-days { days:[1,3] } -> { officeDays }
+  POST   /api/planner/chicken/flavours { text, status? } -> 201 { ids }   # one per line or comma; same words kept once
+  GET    /api/planner/chicken/flavours/:id[?today] -> { flavour: { ...flavour, notes[], lunches[] } }
+  PUT    /api/planner/chicken/flavours/:id { name?, status?, stars?, sides?, archived? } -> { flavour }
+  POST   /api/planner/chicken/flavours/:id/sides { more? } -> { flavour, added, error? }   # AI: first time, or more ideas
+  POST   /api/planner/chicken/flavours/:id/notes { body } -> 201 { flavour }
+  DELETE /api/planner/chicken/notes/:id
+  PUT    /api/planner/chicken/lunches/:date { kind, flavourId?, side?, note? } -> { lunch }
+  DELETE /api/planner/chicken/lunches/:date
+  POST   /api/planner/chicken/suggest { from, to } -> { filled, ...GET payload }
+  ```
+  A flavour's sides come from AI (§7) the first time and are saved, marked
+  `ai`; we keep, remove and add our own, and a side typed for a lunch joins
+  its flavour's sides. Suggest fills the empty office days and saves them:
+  the flavour we've gone longest without (never had first, rated 1-2 stars
+  last, at most one want-to-try a week, never the same as the lunch before)
+  with its least recently had side. The shopping payload carries the
+  caller's `lunches` for its days (`{ date, kind, flavour, side, note }`).
 - **Parse** saves nothing: it proposes nights for the client to confirm. Text
   splits on new lines, commas and semicolons; a leading day name pins an item
   to that day and the rest fill free nights in order; "out", "leftovers",
@@ -1388,11 +1417,11 @@ that the frontend can read.
 ### Planner AI tasks
 
 The meal planner's AI tasks (matching typed meals, parsing reviews, suggesting
-tags, guessing shopping sections, a new meal's ingredients) use `askJson()` in `server/ai.js`: **one**
+tags, guessing shopping sections, a new meal's ingredients, a flavour's sides) use `askJson()` in `server/ai.js`: **one**
 model (`AI_PLANNER_MODEL`, default model A) with the same Groq fallback, strict
 JSON out, never throws. Each task supplies its own mock for `AI_MOCK` runs and
 has a non-AI fallback, and every AI result is confirmed by the user before it
-is saved. (A meal's AI ingredients are the one exception: saved as suggestions,
+is saved. (A meal's AI ingredients and a flavour's AI sides are the exceptions: saved as suggestions,
 marked `ai`, so they are not asked for again; they reach a list only when added.)
 
 ## 8. Frontend contract

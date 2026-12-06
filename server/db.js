@@ -594,6 +594,48 @@ CREATE TABLE IF NOT EXISTS dish_usual_items (    -- what a meal needed last time
   PRIMARY KEY (dish_id, name_key)
 );
 
+-- Lunches: taken into the office on set days. Chicken and rice in a flavour, plus a side (a salad or a veg dish).
+CREATE TABLE IF NOT EXISTS lunch_settings (       -- per person: lunches are one person's, not the household's
+  user_id      TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  office_days  TEXT NOT NULL DEFAULT '[]',        -- JSON weekday numbers, 0 = Monday
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS lunch_flavours (       -- "Harissa", "Bulgogi": the chicken we have or want to make
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  name         TEXT NOT NULL,
+  name_key     TEXT NOT NULL,
+  sides        TEXT NOT NULL DEFAULT '[]',        -- JSON [{ name, ai }]: first from AI, then ours
+  status       TEXT NOT NULL DEFAULT 'have',      -- have (we make it) | try (want to try it)
+  stars        INTEGER,                           -- 1-5, how good it is; null = not rated
+  archived_at  TEXT,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_lunch_flavours_key ON lunch_flavours(household_id, name_key);
+
+CREATE TABLE IF NOT EXISTS lunch_notes (          -- the experiment log for a flavour: "more lime, less sugar"
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  flavour_id   TEXT NOT NULL REFERENCES lunch_flavours(id) ON DELETE CASCADE,
+  body         TEXT NOT NULL,
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS lunch_entries (        -- one person's lunch on one day
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date         TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'chicken',   -- chicken (flavour, rice and a side) | other (in our words)
+  flavour_id   TEXT REFERENCES lunch_flavours(id) ON DELETE SET NULL,
+  side         TEXT,
+  note         TEXT,
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_lunch_entries_day ON lunch_entries(user_id, date);
+
 CREATE TABLE IF NOT EXISTS want_list (           -- the want-to-make scratch pad: lines typed like notes
   id           TEXT PRIMARY KEY,
   household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,

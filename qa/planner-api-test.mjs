@@ -719,6 +719,75 @@ async function runExtras({ sam, chloe, alex, TODAY, d, palak, cabbage, curry }) 
   eq('history: outsiders get none', (await api('GET', '/api/planner/history', { token: alex })).json?.entries?.length, 0)
 
   await runShopping({ sam, chloe, alex, palak, cabbage, curry })
+  await runChicken({ sam, chloe, alex })
+}
+
+/* ---------- the chicken portal ---------- */
+async function runChicken({ sam, chloe, alex }) {
+  const FROM = '2027-03-01' // a Monday
+  const TO = '2027-03-14'
+  const get = (token, q = '') => api('GET', `/api/planner/chicken?from=${FROM}&to=${TO}${q}`, { token })
+  let r = await get(sam)
+  eq('chicken: empty to start', [r.status, r.json?.officeDays, r.json?.flavours, r.json?.lunches], [200, [], [], []])
+  eq('chicken: needs a range', (await api('GET', '/api/planner/chicken', { token: sam })).status, 400)
+
+  eq('office days: Tuesday and Thursday', (await api('PUT', '/api/planner/chicken/office-days', { token: sam, body: { days: [3, 1, 1] } })).json?.officeDays, [1, 3])
+  eq('office days: bad day rejected', (await api('PUT', '/api/planner/chicken/office-days', { token: sam, body: { days: [7] } })).status, 400)
+  eq('office days: per person', (await get(chloe)).json?.officeDays, [])
+
+  r = await api('POST', '/api/planner/chicken/flavours', { token: sam, body: { text: 'Harissa\n- bulgogi\nMiso, Satay\nharissa\n' } })
+  eq('flavours: pasted as a list, once each', [r.status, r.json?.ids?.length], [201, 5])
+  r = await get(chloe)
+  eq('flavours: shared with the household', r.json?.flavours?.map((f) => f.name), ['Bulgogi', 'Harissa', 'Miso', 'Satay'])
+  eq('flavours: not with another household', (await get(alex)).json?.flavours, [])
+  const harissa = r.json.flavours.find((f) => f.name === 'Harissa')
+  const satay = r.json.flavours.find((f) => f.name === 'Satay')
+  eq('flavours: want to try', (await api('POST', '/api/planner/chicken/flavours', { token: sam, body: { text: 'Chicken tikka', status: 'try' } })).status, 201)
+
+  // Sides: AI the first time (mocked), saved, then ours
+  r = await api('POST', `/api/planner/chicken/flavours/${harissa.id}/sides`, { token: sam, body: {} })
+  eq('sides: from AI the first time', [r.status, r.json?.flavour?.sides?.length, r.json?.flavour?.sides?.every((x) => x.ai)], [200, 3, true])
+  r = await api('POST', `/api/planner/chicken/flavours/${harissa.id}/sides`, { token: sam, body: {} })
+  eq('sides: saved, not asked again', r.json?.added, 0)
+  const tikka = (await get(sam)).json.flavours.find((f) => f.name === 'Chicken tikka')
+  r = await api('POST', `/api/planner/chicken/flavours/${tikka.id}/sides`, { token: sam, body: {} })
+  ok('sides: need not be a salad (tikka, cauliflower curry)', r.json?.flavour?.sides?.some((x) => x.name === 'Cauliflower curry'), JSON.stringify(r.json))
+  r = await api('PUT', `/api/planner/chicken/flavours/${harissa.id}`, { token: chloe, body: { sides: ['Roast carrots with yoghurt', ...r.json.flavour.sides.slice(0, 0)], stars: 4, status: 'have' } })
+  eq('sides: ours replace them', [r.json?.flavour?.sides, r.json?.flavour?.stars], [[{ name: 'Roast carrots with yoghurt', ai: false }], 4])
+  eq('flavour: bad stars rejected', (await api('PUT', `/api/planner/chicken/flavours/${harissa.id}`, { token: sam, body: { stars: 6 } })).status, 400)
+  eq('flavour: rename clash', (await api('PUT', `/api/planner/chicken/flavours/${harissa.id}`, { token: sam, body: { name: 'miso' } })).status, 409)
+  eq('flavour: another household 404', (await api('GET', `/api/planner/chicken/flavours/${harissa.id}`, { token: alex })).status, 404)
+
+  // The experiment log
+  r = await api('POST', `/api/planner/chicken/flavours/${harissa.id}/notes`, { token: sam, body: { body: 'More lemon, marinate overnight' } })
+  eq('notes: logged', [r.status, r.json?.flavour?.notes?.map((n) => n.body)], [201, ['More lemon, marinate overnight']])
+  eq('notes: empty rejected', (await api('POST', `/api/planner/chicken/flavours/${harissa.id}/notes`, { token: sam, body: { body: ' ' } })).status, 400)
+  eq('notes: removed', (await api('DELETE', `/api/planner/chicken/notes/${r.json.flavour.notes[0].id}`, { token: chloe })).status, 200)
+
+  // Lunches
+  r = await api('PUT', '/api/planner/chicken/lunches/2027-03-02', { token: sam, body: { flavourId: harissa.id, side: 'grilled zucchini' } })
+  eq('lunch: chicken, a flavour and a side', r.json?.lunch, { date: '2027-03-02', kind: 'chicken', flavourId: harissa.id, side: 'Grilled zucchini', note: null })
+  eq('lunch: a typed side joins the flavour', (await api('GET', `/api/planner/chicken/flavours/${harissa.id}`, { token: sam })).json?.flavour?.sides?.map((x) => x.name), ['Roast carrots with yoghurt', 'Grilled zucchini'])
+  eq('lunch: something else needs words', (await api('PUT', '/api/planner/chicken/lunches/2027-03-04', { token: sam, body: { kind: 'other' } })).status, 400)
+  eq('lunch: something else', (await api('PUT', '/api/planner/chicken/lunches/2027-03-04', { token: sam, body: { kind: 'other', note: 'Leftover dahl' } })).json?.lunch?.note, 'Leftover dahl')
+  eq('lunch: per person', (await get(chloe)).json?.lunches, [])
+  eq('lunch: on the shopping list builder', (await api('GET', `/api/planner/shopping?week=${FROM}`, { token: sam })).json?.lunches?.map((l) => [l.date, l.flavour ?? l.note, l.side]), [['2027-03-02', 'Harissa', 'Grilled zucchini'], ['2027-03-04', 'Leftover dahl', null]])
+
+  // Suggest: fills the empty office days, rotating, no flavour twice in a row, one want-to-try a week
+  r = await api('POST', '/api/planner/chicken/suggest', { token: sam, body: { from: FROM, to: TO } })
+  const lunches = r.json?.lunches ?? []
+  eq('suggest: fills the empty office days only', [r.json?.filled, lunches.map((l) => l.date)], [2, ['2027-03-02', '2027-03-04', '2027-03-09', '2027-03-11']])
+  ok('suggest: kept ours', lunches[0].flavourId === harissa.id && lunches[1].note === 'Leftover dahl')
+  const filled = lunches.slice(2)
+  ok('suggest: different flavours, not harissa again', filled[0].flavourId !== filled[1].flavourId && filled.every((l) => l.flavourId !== harissa.id), JSON.stringify(filled))
+  ok('suggest: each with a side', filled.every((l) => l.side), JSON.stringify(filled))
+  eq('suggest: nothing to do the second time', (await api('POST', '/api/planner/chicken/suggest', { token: sam, body: { from: FROM, to: TO } })).json?.filled, 0)
+  r = await api('GET', `/api/planner/chicken/flavours/${harissa.id}?today=2027-03-03`, { token: sam })
+  eq('flavour: made, last had', [r.json?.flavour?.made, r.json?.flavour?.lastDate, r.json?.flavour?.lunches?.length], [1, '2027-03-02', 1])
+  eq('lunch: cleared', (await api('DELETE', '/api/planner/chicken/lunches/2027-03-04', { token: sam })).status, 200)
+  eq('suggest: a range too long rejected', (await api('POST', '/api/planner/chicken/suggest', { token: sam, body: { from: FROM, to: '2027-06-01' } })).status, 400)
+  r = await api('PUT', `/api/planner/chicken/flavours/${satay.id}`, { token: sam, body: { archived: true } })
+  ok('flavour: archived drops off the list', !(await get(sam)).json.flavours.some((f) => f.id === satay.id))
 }
 
 /* ---------- shopping list (M5) ---------- */
