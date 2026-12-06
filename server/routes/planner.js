@@ -11,7 +11,7 @@ import { asObject } from '../lib/validate.js'
 import { ensureHousehold, householdPayload } from '../lib/planner/household.js'
 import { addAlias, addNote, createMeal, mealsPayload, setHidden, setRating, updateMeal } from '../lib/planner/meals.js'
 import { matchLine, matchWords, parseWeek } from '../lib/planner/match.js'
-import { addWant, removeWant, updateWant, wantPayload, wantRow, wantsPayload } from '../lib/planner/wants.js'
+import { addWant, chatWant, refreshHowTo, removeWant, sortWant, updateWant, wantDetail, wantPayload, wantRow, wantsPayload, wantToMeal } from '../lib/planner/wants.js'
 import { clearSlot, copyWeek, linkSlot, moveSlot, requireDay, setSlot, weekDays, weekdayOf, weekPayload } from '../lib/planner/week.js'
 import { addFreezer, freezerList, reviewQueue, setFreezerPortions, setReview, updateEntry } from '../lib/planner/review.js'
 import { deletePhoto, photoFile, readRawBody, savePhoto } from '../lib/planner/photos.js'
@@ -158,6 +158,9 @@ export function registerPlannerRoutes(router) {
       dishId: body.dishId,
       optionIds: Array.isArray(body.optionIds) ? body.optionIds : [],
       done: body.done === undefined ? undefined : Boolean(body.done),
+      kind: body.kind,
+      notes: body.notes,
+      howTo: body.howTo,
     }
     let pending = false
     if (body.text !== undefined && body.dishId === undefined && String(body.text).trim() !== before.body) {
@@ -182,6 +185,34 @@ export function registerPlannerRoutes(router) {
       return sendJson(res, 200, { ok: true, matched: true, by: line.by, want, candidates })
     }
     sendJson(res, 200, { ok: true, matched: false, want: wantPayload(still), candidates })
+  })
+
+  // The notepad: one line with its chat, sorting it, a simple method, talking a project through.
+  router.get('/api/planner/wants/:id', async ({ req, res, params }) => {
+    const { db, householdId } = plannerContext(req)
+    sendJson(res, 200, { ok: true, ...wantDetail(db, householdId, params.id) })
+  })
+
+  router.post('/api/planner/wants/:id/sort', async ({ req, res, params }) => {
+    const { db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    sendJson(res, 200, { ok: true, ...(await sortWant(db, householdId, params.id, { kind: body.kind })) })
+  })
+
+  router.post('/api/planner/wants/:id/how-to', async ({ req, res, params }) => {
+    const { db, householdId } = plannerContext(req)
+    sendJson(res, 200, { ok: true, ...(await refreshHowTo(db, householdId, params.id)) })
+  })
+
+  router.post('/api/planner/wants/:id/chat', async ({ req, res, params }) => {
+    const { user, db, householdId } = plannerContext(req)
+    const body = asObject(await readJsonBody(req))
+    sendJson(res, 200, { ok: true, ...(await chatWant(db, householdId, user, params.id, body.text)) })
+  })
+
+  router.post('/api/planner/wants/:id/meal', async ({ req, res, params }) => {
+    const { db, householdId } = plannerContext(req)
+    sendJson(res, 200, { ok: true, ...wantToMeal(db, householdId, params.id) })
   })
 
   router.delete('/api/planner/wants/:id', async ({ req, res, params }) => {

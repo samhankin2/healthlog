@@ -333,7 +333,10 @@ we've never had it. `planner_notes`: a note to Claude about a
 meal (`body`, `reply`, `resolved_at`). `want_list`: the want-to-make scratch
 pad, one row per line (`body` as typed, `level` 1 some day | 2 keen | 3 really
 want, `dish_id` once matched, `option_ids` JSON, `position`, `created_by`,
-`done_at` set when cooked or ticked off). Later milestones add reviews, freezer
+`done_at` set when cooked or ticked off; `kind` simple|project|variation or
+null, `kind_by` ai|set, `title` the dish's plain name, `how_to` a simple
+dish's method, `notes` a project's running notes). `want_chat`: a project's
+conversation (`want_id` cascade, `role` me|ai, `body`, `created_by`). Later milestones add reviews, freezer
 stock, photos and shopping lists; every planner table carries `household_id`.
 
 ### Model benchmark table
@@ -1044,6 +1047,16 @@ PUT    /api/planner/wants/:id { text?, level?, dishId?|null, optionIds?, done? }
                                        # is "did you mean" / "not this"; done ticks it off
 POST   /api/planner/wants/:id/match -> 200 { ok:true, matched, by?, want, candidates }   # background: code then
                                        # AI; links at >= 0.7 if the words haven't changed
+GET    /api/planner/wants/:id       -> 200 { ok:true, want, chat:[{ id, role:'me'|'ai', text, createdBy, createdAt }] }
+POST   /api/planner/wants/:id/sort { kind? } -> 200 { ok:true, want, chat, sorted, error? }   # AI: simple (with
+                                       # howTo) or project (with an opening message); a variation asks nothing.
+                                       # kind given is our choice (kindBy 'set'); AI fills only what it lacks
+POST   /api/planner/wants/:id/how-to -> 200 { ok:true, want, chat, error? }   # a fresh method (makes it simple);
+                                       # AI down: the old one is kept
+POST   /api/planner/wants/:id/chat { text } -> 200 { ok:true, want, chat, error? }   # <= 2000 chars; saved at
+                                       # once, AI replies and rewrites want.notes; AI down: added to notes as "- text"
+POST   /api/planner/wants/:id/meal  -> 200 { ok:true, want, chat }   # a simple dish becomes a meal (title, or the
+                                       # words before the first comma/dash); howTo becomes its tips if it has none
 DELETE /api/planner/wants/:id       -> 200 { ok:true, deleted }
 POST   /api/planner/slots/move { from, to } -> 200 { ok:true, moved, swapped }   # drag and drop: onto an
                                        # empty night moves, onto a planned night swaps; the entries move
@@ -1186,6 +1199,16 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   ticks off open lines for that meal; a line naming a variation is ticked
   only when what was cooked includes it. The client raises matched meals in
   Ideas by `level`.
+- **The notepad.** A line has a `kind`: `variation` (linked to a meal we
+  make: no advice; an unsorted linked line reads as this, kindBy `meal`),
+  `simple` (a new dish for a normal night: AI's short method in `howTo`, and
+  "Add to meals" makes it a meal so Ideas suggests it) or `project` (a big
+  one, e.g. lamprais: its page `#/want/:id` is a conversation with AI, which
+  rewrites `notes` from what we say; we can edit `notes` and the next reply
+  builds on our edit). The client sorts a line after matching fails, and
+  sorts older unsorted lines one at a time on load (stopping when AI is down).
+  New words clear an AI-chosen kind, title and method (a kind we chose stays);
+  pointing a line at a meal clears an AI-chosen kind. Notes and chat are kept.
 - **Tags:** accepted `tags` and offered `suggestedTags`; the client shows a
   suggestion only while it isn't accepted. Re-imports refill suggestions only
   on a meal with no tags and no suggestions, so they never undo our choices.
@@ -1417,12 +1440,14 @@ that the frontend can read.
 ### Planner AI tasks
 
 The meal planner's AI tasks (matching typed meals, parsing reviews, suggesting
-tags, guessing shopping sections, a new meal's ingredients, a flavour's sides) use `askJson()` in `server/ai.js`: **one**
+tags, guessing shopping sections, a new meal's ingredients, a flavour's sides, sorting want-to-make
+lines and talking a project through) use `askJson()` in `server/ai.js`: **one**
 model (`AI_PLANNER_MODEL`, default model A) with the same Groq fallback, strict
 JSON out, never throws. Each task supplies its own mock for `AI_MOCK` runs and
 has a non-AI fallback, and every AI result is confirmed by the user before it
 is saved. (A meal's AI ingredients and a flavour's AI sides are the exceptions: saved as suggestions,
-marked `ai`, so they are not asked for again; they reach a list only when added.)
+marked `ai`, so they are not asked for again; they reach a list only when added. A want line's kind,
+method and a project's notes are saved too: they are ours to change, and a meal is made only when we tap.)
 
 ## 8. Frontend contract
 

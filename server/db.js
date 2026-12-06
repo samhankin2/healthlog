@@ -651,6 +651,17 @@ CREATE TABLE IF NOT EXISTS want_list (           -- the want-to-make scratch pad
 );
 CREATE INDEX IF NOT EXISTS idx_want_list_household ON want_list(household_id, done_at, position);
 
+CREATE TABLE IF NOT EXISTS want_chat (           -- talking a project through with AI: our messages and its replies
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  want_id      TEXT NOT NULL REFERENCES want_list(id) ON DELETE CASCADE,
+  role         TEXT NOT NULL,                    -- me (one of us) | ai
+  body         TEXT NOT NULL,
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_want_chat_want ON want_chat(want_id, created_at);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shopping_lists_week   ON shopping_lists(household_id, week_start);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shopping_items_key    ON shopping_items(list_id, name_key);
 
@@ -719,6 +730,14 @@ export function migrate(db) {
   addColumns(db, 'dish_ratings', { source: "TEXT NOT NULL DEFAULT 'estimate'" }) // estimate (rated from memory) | review (from a cook)
   addColumns(db, 'dishes', { cover_photo_id: 'TEXT' })
   addColumns(db, 'dish_usual_items', { source: "TEXT NOT NULL DEFAULT 'added'" }) // added (put on a list for the meal) | ai (suggested, never added yet)
+  // Want to make as a notepad: what kind of line it is, a simple method, a project's notes
+  addColumns(db, 'want_list', {
+    kind: 'TEXT', // simple | project | variation; null = not sorted yet (a line linked to a meal reads as variation)
+    kind_by: 'TEXT', // ai | set (we chose it)
+    title: 'TEXT', // the dish's plain name, from AI ("Kimchi pancake")
+    how_to: 'TEXT', // simple: how to make it, simply (AI, saved)
+    notes: 'TEXT', // project: the running notes, kept by AI from what we say, editable
+  })
   migrateRatingWantsToList(db)
 }
 

@@ -541,6 +541,44 @@ async function runWeek({ sam, chloe, alex }) {
     eq('wants: ticked off by hand', [u.json?.want?.done, (await list()).length], [true, 1])
     eq('wants: deleted', (await api('DELETE', `/api/planner/wants/${cabbageWant.id}`, { token: sam })).json?.deleted, cabbageWant.id)
     eq('wants: empty again', (await list()).length, 0)
+
+    // The notepad: a variation needs nothing, a simple dish gets a method, a project gets talked through
+    const variation = (await add({ text: 'dirty cabbage korean', level: 2 })).json.want
+    eq('notepad: a line for a meal we make is a variation', [variation.kind, variation.kindBy], ['variation', 'meal'])
+    let s = await api('POST', `/api/planner/wants/${variation.id}/sort`, { token: sam })
+    eq('notepad: sorting a variation asks nothing', [s.json?.want?.kind, s.json?.want?.howTo, s.json?.chat?.length], ['variation', null, 0])
+
+    const tofu = (await add({ text: 'Korean braised tofu' })).json.want
+    eq('notepad: a new line is not sorted yet', tofu.kind, null)
+    s = await api('POST', `/api/planner/wants/${tofu.id}/sort`, { token: sam })
+    eq('notepad: simple, with how to make it', [s.json?.want?.kind, s.json?.want?.kindBy, s.json?.want?.title, Boolean(s.json?.want?.howTo)], ['simple', 'ai', 'Korean braised tofu', true])
+    s = await api('POST', `/api/planner/wants/${tofu.id}/meal`, { token: sam })
+    const tofuMeal = (await api('GET', '/api/planner/meals', { token: sam })).json.meals.find((m) => m.id === s.json?.want?.dishId)
+    eq('notepad: added as a normal meal, method as its tips, still simple', [tofuMeal?.name, tofuMeal?.tips === s.json?.want?.howTo, s.json?.want?.kind], ['Korean braised tofu', true, 'simple'])
+
+    const lamprais = (await add({ text: 'Lamprais, a proper one like in Colombo', level: 3 })).json.want
+    s = await api('POST', `/api/planner/wants/${lamprais.id}/sort`, { token: chloe })
+    eq('notepad: a project, opened with a question', [s.json?.want?.kind, s.json?.want?.howTo, s.json?.chat?.map((m) => m.role)], ['project', null, ['ai']])
+    let c = await api('POST', `/api/planner/wants/${lamprais.id}/chat`, { token: sam, body: { text: 'Banana leaves from the Asian grocer in Footscray' } })
+    eq('notepad: what we say is kept, replied to, and noted', [c.status, c.json?.chat?.map((m) => m.role), c.json?.want?.notes.includes('Banana leaves from the Asian grocer')], [200, ['ai', 'me', 'ai'], true])
+    eq('notepad: empty message rejected', (await api('POST', `/api/planner/wants/${lamprais.id}/chat`, { token: sam, body: { text: ' ' } })).status, 400)
+    let u2 = await api('PUT', `/api/planner/wants/${lamprais.id}`, { token: chloe, body: { notes: 'Components:\n- rice\n- curry' } })
+    eq('notepad: notes edited by hand', u2.json?.want?.notes, 'Components:\n- rice\n- curry')
+    c = await api('POST', `/api/planner/wants/${lamprais.id}/chat`, { token: sam, body: { text: 'Add frikkadels' } })
+    ok('notepad: the next message builds on our edit', c.json?.want?.notes.startsWith('Components:\n- rice\n- curry') && c.json.want.notes.includes('frikkadels'))
+    const detail = await api('GET', `/api/planner/wants/${lamprais.id}`, { token: chloe })
+    eq('notepad: the partner sees the chat', detail.json?.chat?.length, 5)
+    eq('notepad: another household cannot read it', (await api('GET', `/api/planner/wants/${lamprais.id}`, { token: alex })).status, 404)
+    eq('notepad: another household cannot talk to it', (await api('POST', `/api/planner/wants/${lamprais.id}/chat`, { token: alex, body: { text: 'hi' } })).status, 404)
+
+    s = await api('POST', `/api/planner/wants/${lamprais.id}/sort`, { token: sam, body: { kind: 'simple' } })
+    eq('notepad: our choice of kind wins, and AI fills its method', [s.json?.want?.kind, s.json?.want?.kindBy, Boolean(s.json?.want?.howTo)], ['simple', 'set', true])
+    eq('notepad: bad kind rejected', (await api('PUT', `/api/planner/wants/${lamprais.id}`, { token: sam, body: { kind: 'feast' } })).status, 400)
+    u2 = await api('PUT', `/api/planner/wants/${lamprais.id}`, { token: sam, body: { text: 'Lamprais for Christmas' } })
+    eq('notepad: new words keep a kind we chose, and the notes', [u2.json?.want?.kind, u2.json?.want?.notes.includes('frikkadels')], ['simple', true])
+    u2 = await api('PUT', `/api/planner/wants/${tofu.id}`, { token: sam, body: { text: 'kimchi pancake' } })
+    eq('notepad: new words re-sort a kind AI chose', [u2.json?.want?.kind, u2.json?.want?.howTo], [null, null])
+    for (const w of await list()) await api('DELETE', `/api/planner/wants/${w.id}`, { token: sam })
   }
 
   await runReview({ sam, chloe, alex })
