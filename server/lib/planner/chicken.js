@@ -1,7 +1,9 @@
 /**
  * The chicken portal — SPEC §6 "Meal planner", "Chicken and lunches".
  *
- * Lunches are taken into the office on set days (per person). Most are
+ * Lunch every day, one person's. Leftovers is just a label (a note says
+ * which, if we like). Office days are kept but no longer drive the planner.
+ * Most are
  * chicken and rice in one of our flavours ("Harissa", "Bulgogi") plus a side:
  * a salad or any veg dish that suits it (chicken tikka goes with a
  * cauliflower curry). A flavour's sides come from AI the first time and are
@@ -15,7 +17,7 @@ import { HttpError } from '../http.js'
 import { normaliseName } from './meals.js'
 import { addDays, requireDay, weekdayOf } from './week.js'
 
-export const LUNCH_KINDS = ['chicken', 'other']
+export const LUNCH_KINDS = ['chicken', 'leftovers', 'other']
 export const FLAVOUR_STATUSES = ['have', 'try']
 const MAX_SIDES = 20
 
@@ -266,7 +268,7 @@ export function setLunch(db, householdId, user, date, body) {
   if (kind === 'chicken') {
     if (body.flavourId) flavourId = flavourRow(db, householdId, body.flavourId).id
     side = body.side === undefined || body.side === null ? null : capital(cleanText(body.side, 60)) || null
-  } else if (!note) throw new HttpError(400, 'Say what the lunch is')
+  } else if (kind === 'other' && !note) throw new HttpError(400, 'Say what the lunch is')
   db.prepare(
     `INSERT INTO lunch_entries (id, household_id, user_id, date, kind, flavour_id, side, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, date) DO UPDATE SET kind = excluded.kind, flavour_id = excluded.flavour_id, side = excluded.side,
