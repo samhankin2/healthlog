@@ -152,11 +152,11 @@ variables locally. `.env` is git-ignored.
 | `DATA_DIR` | `/var/lib/healthlog` | Where `healthlog.db` lives. |
 | `COMMIT_FILE` | `$DATA_DIR/commit.txt` | Written by the deploy script; `GET /api/health` reports it. |
 | `OPENCODE_API_KEY` | — | **Secret.** The AI key. Server-side only. |
-| `AI_BASE_URL` | `https://opencode.ai/inference/go/openai/v1` | OpenAI-compatible endpoint. |
+| `AI_BASE_URL` | `https://opencode.ai/inference/openai/v1` | OpenAI-compatible endpoint. |
 | `AI_MODEL_A` | `claude-haiku-5-5` | First estimator. |
 | `AI_MODEL_B` | `gemini-4-argon` | Second estimator. |
-| `AI_JUDGE_MODEL` | `minimax-m3.1-flash` | Writes the comparison when the two disagree. |
-| `AI_BENCH_MODELS` | `qwen3.8-max,kimi-k3,gpt-5.6-luna,deepseek-v4.1-flash,glm-5.3-flash` | Background benchmark panel (never affects what is logged); `off` disables. See `#/models`. |
+| `AI_JUDGE_MODEL` | `deepseek-v4.1-flash` | Writes the comparison when the two disagree. |
+| `AI_BENCH_MODELS` | `qwen3.8-max,kimi-k3,gpt-5.6-luna,deepseek-v4.1-flash,glm-5.3-flash` | Background benchmark panel (never affects what is logged); `off` disables — production runs with `off`, since each panel call is billed against pay-as-you-go credits. See `#/models`. |
 | `GROQ_API_KEY` | — | **Secret.** Free Groq key; enables the fallback retry on 401/402/403/429. |
 | `AI_FALLBACK` | on | Set `off` to disable the fallback. |
 | `AI_FALLBACK_BASE_URL` | `https://api.groq.com/openai/v1` | Fallback endpoint. |

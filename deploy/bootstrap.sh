@@ -116,10 +116,11 @@ COMMIT_FILE=${DATA_DIR}/commit.txt
 # Fill this in on the box: sudoedit ${ENV_FILE}
 # The key is server-side only and must never reach the browser or the repo.
 OPENCODE_API_KEY=
-AI_BASE_URL=https://opencode.ai/inference/go/openai/v1
+AI_BASE_URL=https://opencode.ai/inference/openai/v1
 AI_MODEL_A=claude-haiku-5-5
 AI_MODEL_B=gemini-4-argon
-AI_JUDGE_MODEL=minimax-m3.1-flash
+AI_JUDGE_MODEL=deepseek-v4.1-flash
+AI_BENCH_MODELS=off
 EOF
   chown root:root "$ENV_FILE"
   chmod 0600 "$ENV_FILE"

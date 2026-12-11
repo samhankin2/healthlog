@@ -80,7 +80,7 @@ healthlog/
     index.js            http server + router + static fallback
     db.js               schema + migrations
     auth.js             invite codes, password hashing, sessions
-    ai.js               OpenCode Go client, dual-model analysis, reconciliation
+    ai.js               OpenCode client, dual-model analysis, reconciliation
     routes/*.js
     lib/http.js         json helpers, body parsing
     cli.js              admin CLI (create invite codes)
@@ -1298,8 +1298,10 @@ Entries with an existing `(user_id, date)` are **updated**, not duplicated.
 
 ## 7. AI pipeline
 
-**Provider:** OpenCode Go, OpenAI-compatible.
-Base URL `https://opencode.ai/inference/go/openai/v1` (override with
+**Provider:** OpenCode, pay-as-you-go credits (Zen), OpenAI-compatible. (The
+OpenCode Go subscription, base `https://opencode.ai/inference/go/openai/v1`, was
+cancelled and ended 11 Dec 2026, 16:31 Melbourne time.)
+Base URL `https://opencode.ai/inference/openai/v1` (override with
 `AI_BASE_URL`). Endpoint `POST {base}/chat/completions`.
 Auth header `Authorization: Bearer $OPENCODE_API_KEY`.
 
@@ -1314,7 +1316,7 @@ Plus `content-type: application/json`.
 ```
 AI_MODEL_A=claude-haiku-5-5
 AI_MODEL_B=gemini-4-argon
-AI_JUDGE_MODEL=minimax-m3.1-flash
+AI_JUDGE_MODEL=deepseek-v4.1-flash
 ```
 
 **Fallback provider (Groq free tier).** If a call fails with HTTP 401/402/403/429
@@ -1396,7 +1398,7 @@ every new food message (not corrections) is also sent, with the identical
 prompt, to a panel of extra models:
 ```
 AI_BENCH_MODELS=qwen3.8-max,kimi-k3,gpt-5.6-luna,deepseek-v4.1-flash,glm-5.3-flash   # default
-AI_BENCH_MODELS=off    # disable
+AI_BENCH_MODELS=off    # disable (production setting: on pay-as-you-go every panel call costs credits)
 ```
 - Each estimate — A and B too, with their latency — is one `model_runs` row.
   Failures are recorded with their error, not dropped.
@@ -1677,10 +1679,11 @@ HOST=127.0.0.1
 DATA_DIR=/var/lib/healthlog
 COMMIT_FILE=/var/lib/healthlog/commit.txt
 OPENCODE_API_KEY=<the user's fresh key>
-AI_BASE_URL=https://opencode.ai/inference/go/openai/v1
+AI_BASE_URL=https://opencode.ai/inference/openai/v1
 AI_MODEL_A=claude-haiku-5-5
 AI_MODEL_B=gemini-4-argon
-AI_JUDGE_MODEL=minimax-m3.1-flash
+AI_JUDGE_MODEL=deepseek-v4.1-flash
+AI_BENCH_MODELS=off
 ```
 Local development uses `.env` (git-ignored) or plain env vars.
 

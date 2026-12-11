@@ -14,10 +14,10 @@
  */
 import { randomUUID } from 'node:crypto'
 
-const DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/openai/v1'
+const DEFAULT_BASE_URL = 'https://opencode.ai/inference/openai/v1'
 const DEFAULT_MODEL_A = 'claude-haiku-5-5'
 const DEFAULT_MODEL_B = 'gemini-4-argon'
-const DEFAULT_JUDGE_MODEL = 'minimax-m3.1-flash'
+const DEFAULT_JUDGE_MODEL = 'deepseek-v4.1-flash'
 // Fallback provider (Groq free tier, OpenAI-compatible): used when the primary
 // call fails because the key is out of credit / rate limited. Only active when
 // GROQ_API_KEY (or AI_FALLBACK_API_KEY) is set.
@@ -27,7 +27,7 @@ const DEFAULT_FALLBACK_MODEL_B = 'llama-3.1-8b-instant'
 const DEFAULT_FALLBACK_JUDGE_MODEL = 'llama-3.1-8b-instant'
 // 401/403 auth, 402 payment required, 429 rate/usage limit.
 const FALLBACK_STATUSES = new Set([401, 402, 403, 429])
-// Measured against the live OpenCode Go endpoint: a two-model nutrition
+// Measured against the live OpenCode endpoint: a two-model nutrition
 // analysis can take 5-25 s per model (gemini-4-argon is the slow one), and the
 // judge model burns extra tokens on reasoning. The old 25 s/1200-token budget
 // truncated responses to an empty string on reasoning-heavy models.

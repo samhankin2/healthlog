@@ -24,7 +24,7 @@
 import { randomUUID } from 'node:crypto'
 import { aiConfig, analyseWithModel, analysisMessages, isMocked, mockModelOutput, mockModeFor, normaliseModelOutput, userTextFromPrompt } from '../ai.js'
 
-/** Five extra estimators across sizes and vendors (all on the OpenCode Go endpoint). */
+/** Five extra estimators across sizes and vendors (all on the OpenCode pay-as-you-go endpoint). Off in production (AI_BENCH_MODELS=off): every panel call is billed against credits. */
 export const DEFAULT_BENCH_MODELS = ['qwen3.8-max', 'kimi-k3', 'gpt-5.6-luna', 'deepseek-v4.1-flash', 'glm-5.3-flash']
 
 const MAX_IN_FLIGHT = 2
