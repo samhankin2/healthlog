@@ -34,6 +34,9 @@ import { registerSharingRoutes } from './routes/sharing.js'
 import { registerModelBenchRoutes } from './routes/modelBench.js'
 import { registerPlannerRoutes } from './routes/planner.js'
 import { registerClientLogRoutes } from './routes/clientLog.js'
+import { registerOAuthRoutes } from './routes/oauth.js'
+import { registerMcpRoutes } from './routes/mcp.js'
+import { MCP_PATH, publicBase, resourceMetadata, serverMetadata } from './lib/oauth.js'
 import { scheduleBackups } from './lib/backup.js'
 import { scheduleGarminSync } from './lib/garmin.js'
 import { scheduleCronometerSync } from './lib/cronometer.js'
@@ -67,6 +70,8 @@ export function buildRouter() {
   registerModelBenchRoutes(router)
   registerPlannerRoutes(router)
   registerClientLogRoutes(router)
+  registerOAuthRoutes(router)
+  registerMcpRoutes(router)
   return router
 }
 
@@ -101,7 +106,8 @@ function corsHeaders(origin) {
     ...(origin ? { 'access-control-allow-origin': origin } : {}),
     vary: 'Origin',
     'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'access-control-allow-headers': 'content-type, authorization',
+    'access-control-allow-headers': 'content-type, authorization, mcp-protocol-version',
+    'access-control-expose-headers': 'www-authenticate',
     'access-control-max-age': '86400',
   }
 }
@@ -125,6 +131,22 @@ function readCommit() {
 function healthPayload() {
   getDb().prepare('SELECT 1').get() // fail the check if the DB is unusable
   return { ok: true, service: SERVICE, commit: readCommit() }
+}
+
+/* ------------------------------------------------------------------ */
+/* OAuth discovery (MCP connector)                                     */
+/* ------------------------------------------------------------------ */
+
+function wellKnownDocument(req, pathname) {
+  if (!pathname.startsWith('/.well-known/')) return null
+  const base = publicBase(req)
+  if (pathname === '/.well-known/oauth-protected-resource' || pathname === `/.well-known/oauth-protected-resource${MCP_PATH}`) {
+    return resourceMetadata(base)
+  }
+  if (pathname === '/.well-known/oauth-authorization-server' || pathname === '/.well-known/openid-configuration') {
+    return serverMetadata(base)
+  }
+  return null
 }
 
 /* ------------------------------------------------------------------ */
@@ -260,6 +282,14 @@ export function createServer() {
 
       if (pathname === '/api' || pathname === '/api/') {
         sendJson(res, 200, { ok: true, service: SERVICE, version: VERSION }, cors)
+        return
+      }
+
+      // OAuth discovery for the MCP connector (SPEC §5 "MCP connector"). Public,
+      // and readable from any origin: MCP clients fetch it from anywhere.
+      const wellKnown = wellKnownDocument(req, pathname)
+      if (wellKnown && (req.method === 'GET' || req.method === 'HEAD')) {
+        sendJson(res, 200, wellKnown, { ...cors, 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=3600' })
         return
       }
 

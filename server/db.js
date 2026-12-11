@@ -48,6 +48,34 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_agent TEXT
 );
 
+-- MCP connector OAuth (SPEC §5 "MCP connector"). Access tokens are ordinary
+-- sessions rows (user_agent 'mcp:<client name>'); these hold the rest.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  id            TEXT PRIMARY KEY,          -- client_id handed out by dynamic registration
+  name          TEXT,
+  redirect_uris TEXT NOT NULL,             -- JSON array
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash      TEXT PRIMARY KEY,         -- sha256 of the authorization code
+  client_id      TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+  user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  redirect_uri   TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,            -- PKCE S256
+  expires_at     TEXT NOT NULL,
+  used_at        TEXT
+);
+
+CREATE TABLE IF NOT EXISTS oauth_refresh_tokens (
+  token_hash  TEXT PRIMARY KEY,            -- sha256 of the refresh token
+  client_id   TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id  TEXT,                        -- the access token (sessions.id) it was issued with
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS profile (
   user_id         TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   height_cm       REAL,

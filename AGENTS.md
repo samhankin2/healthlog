@@ -63,6 +63,8 @@ server/               API — node:http + node:sqlite, zero runtime dependencies
   lib/cronometer.js   Cronometer food-diary sync (unofficial web API; keeps the session, never the password)
   lib/coros.js        COROS watch sync over COROS's official MCP (OAuth; corosMcp.js client, corosParse.js text parsers)
   lib/partners.js     partner link (mutual by email); routes/sharing.js: share a meal, inbox, accept/dismiss
+  lib/oauth.js        OAuth for the MCP connector; routes/oauth.js: sign-in page, token endpoint
+  lib/mcpTools.js     MCP tool catalogue; routes/mcp.js runs each tool through the real routes
 sync/
   garmin_sync.py      Garmin fetcher (python-garminconnect); spawned by server/lib/garmin.js
   requirements.txt    the pinned version — the only Python dependency
@@ -85,6 +87,7 @@ qa/                   smoke / API / browser checks
                       lift-analysis-test.mjs: analytics on synthetic logs with known answers
                       model-bench-test.mjs: background model panel recording + scoring (AI_MOCK)
                       sharing-browser-test.mjs: partner meal sharing in headless Edge (after npm run build)
+                      mcp-test.mjs: MCP connector - OAuth sign-in, every tool, refresh, scoping
 ```
 
 ## Commands

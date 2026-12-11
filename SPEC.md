@@ -82,6 +82,10 @@ healthlog/
     auth.js             invite codes, password hashing, sessions
     ai.js               OpenCode client, dual-model analysis, reconciliation
     routes/*.js
+    routes/oauth.js     OAuth sign-in for the MCP connector (§5)
+    routes/mcp.js       the MCP endpoint: JSON-RPC, runs tools through the routes (§6)
+    lib/oauth.js        OAuth metadata, client registration, codes, tokens
+    lib/mcpTools.js     the MCP tool catalogue (each tool wraps API calls)
     lib/http.js         json helpers, body parsing
     cli.js              admin CLI (create invite codes)
   deploy/               VPS provisioning + deploy script + systemd unit + Caddyfile
@@ -348,6 +352,16 @@ one row per model per analysis, primary and background alike. `analyses` gains
 `revises_id` — the analysis a chat correction revised — so a correction chain
 can be followed to the meal that was finally saved (§7 "Model benchmark").
 
+### MCP connector OAuth tables
+
+`oauth_clients` (`id` = the client_id dynamic registration hands out, `name`,
+`redirect_uris` JSON array). `oauth_codes` (`code_hash` sha256, `client_id`,
+`user_id`, `redirect_uri`, `code_challenge` PKCE S256, `expires_at` 5 min,
+`used_at`). `oauth_refresh_tokens` (`token_hash` sha256, `client_id`, `user_id`,
+`session_id` = the access token it was issued with, `expires_at` 90 days). The
+access token itself is a `sessions` row with `user_agent` `mcp:<client name>`
+(30 days). Clients that never finished signing in are dropped after a day.
+
 ## 5. Auth model
 
 - **Registration requires an invite code.** `POST /api/auth/register` with
@@ -380,6 +394,36 @@ can be followed to the meal that was finally saved (§7 "Model benchmark").
   - every `/api/*` request except health: 600 / 5 min per IP. Direct loopback
     calls without `X-Forwarded-For` are not counted.
   - `RATE_LIMIT=off` disables them (local experiments only).
+
+### MCP connector
+
+Claude (or any MCP client) signs in to a HealthLog account with OAuth 2.1, the
+way a remote MCP connector expects, and then holds an ordinary bearer token:
+
+- **Discovery.** `POST /api/mcp` without a token → `401` with
+  `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp"`.
+  `GET /.well-known/oauth-protected-resource[/api/mcp]` (RFC 9728) names this
+  origin as the authorization server; `GET /.well-known/oauth-authorization-server`
+  (RFC 8414, also served at `/.well-known/openid-configuration`) lists the
+  endpoints. `<origin>` is the address the caller used (`X-Forwarded-Proto` +
+  `Host`, or `PUBLIC_BASE_URL`), so the bare IP and sslip.io both work.
+- **Registration.** `POST /api/oauth/register` (RFC 7591), open, 20 / hour per
+  IP. Public clients only (`token_endpoint_auth_method: "none"`); redirect URIs
+  must be https, or http to localhost.
+- **Sign-in.** `GET /api/oauth/authorize` shows a plain HTML page (Caddy's CSP
+  allows no styles) naming the client and where it returns to; the form posts
+  email + password to `POST /api/oauth/authorize`, with the same rate limits
+  and checks as `POST /api/auth/login`. An unknown client or unregistered
+  redirect URI is shown on the page, never redirected to. PKCE `S256` is
+  required. Success → `302` to the redirect URI with `code`, `state`, `iss`.
+- **Tokens.** `POST /api/oauth/token` (form or JSON): `authorization_code`
+  (single use — a failed attempt burns the code; redirect URI and PKCE verifier
+  must match) and `refresh_token` (rotates: the old refresh token and the
+  access token issued with it both end). Replies
+  `{ access_token, token_type:"Bearer", expires_in, refresh_token, scope }`;
+  errors are RFC 6749 `{ error, error_description }`.
+- **Revoking.** `node server/cli.js mcp list` / `mcp revoke --email <e>`
+  (`scripts/hl mcp-list`, `mcp-revoke`).
 
 ## 6. API contract
 
@@ -1145,15 +1189,17 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   until we add it. AI unavailable: nothing is saved and the builder is empty.
   `cli.js planner sections --email` (or `scripts/hl planner-sections EMAIL`)
   loads known sections from JSON on stdin.
-- **Chicken and lunches** (the mealplan "Chicken" tab) — office lunches,
-  one person's each: mostly chicken and rice in one of our flavours plus a
-  side (a salad or any veg dish that suits it: chicken tikka goes with a
-  cauliflower curry), or "something else" in our words. Tables
+- **Chicken and lunches** — a lunch every day, one person's, planned on the
+  mealplan Week view under each dinner (the "Chicken" tab keeps the flavours):
+  mostly chicken and rice in one of our flavours plus a side (a salad or any
+  veg dish that suits it: chicken tikka goes with a cauliflower curry),
+  leftovers (a label, with an optional note saying which), or "something
+  else" in our words. Office days are still stored but no longer drive it. Tables
   `lunch_settings` (per user: `office_days` JSON weekday numbers, 0 = Monday),
   `lunch_flavours` (household: `name`, `sides` JSON `[{ name, ai }]`, `status`
   have|try, `stars` 1-5, `archived_at`), `lunch_notes` (a flavour's
   experiment log) and `lunch_entries` (per user and date: `kind`
-  chicken|other, `flavour_id`, `side`, `note`).
+  chicken|leftovers|other, `flavour_id`, `side`, `note`).
   ```
   GET    /api/planner/chicken?from&to[&today] -> { from, to, officeDays, flavours[], lunches[] }   # 1-42 days
   PUT    /api/planner/chicken/office-days { days:[1,3] } -> { officeDays }
@@ -1163,7 +1209,7 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   POST   /api/planner/chicken/flavours/:id/sides { more? } -> { flavour, added, error? }   # AI: first time, or more ideas
   POST   /api/planner/chicken/flavours/:id/notes { body } -> 201 { flavour }
   DELETE /api/planner/chicken/notes/:id
-  PUT    /api/planner/chicken/lunches/:date { kind, flavourId?, side?, note? } -> { lunch }
+  PUT    /api/planner/chicken/lunches/:date { kind, flavourId?, side?, note? } -> { lunch }   # note required for other
   DELETE /api/planner/chicken/lunches/:date
   POST   /api/planner/chicken/suggest { from, to } -> { filled, ...GET payload }
   ```
@@ -1232,6 +1278,42 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   Unlinking alone never splits a household.
 - All planner reads and writes are scoped to the caller's household. A row from
   another household answers `404`, never `403`.
+
+### MCP connector
+```
+POST /api/mcp   JSON-RPC 2.0 -> 200 JSON reply (an array for a batch), 202 when only notifications
+GET|DELETE /api/mcp -> 405
+```
+MCP over Streamable HTTP, stateless: no `Mcp-Session-Id`, no server-sent
+stream, every reply is `application/json`. Methods: `initialize` (echoes a
+supported `protocolVersion` — 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 —
+else 2025-06-18; capabilities `tools`; `instructions`), `ping`, `tools/list`,
+`tools/call`, and empty `resources/list` / `prompts/list`. Any HealthLog bearer
+token is accepted; without one, the `401` in §5 "MCP connector".
+
+**A tool is a wrapper over this API, never a second implementation.**
+`server/lib/mcpTools.js` lists them; `tools/call` checks the arguments against
+the tool's schema (required, type, enum, date pattern, no unknown keys), then
+runs the real route handler in-process with the caller's token and returns the
+route's JSON (minus `ok`) as text. A route's `4xx` comes back as a tool result
+with `isError: true` and the route's message; a `5xx` as a generic error.
+Validation, household scoping and rate limits are therefore the app's own.
+
+| Area | Tools |
+| --- | --- |
+| Food | `log_food` (= `POST /api/chat`: the two-model pipeline, saves unless `save:false`), `list_meals`, `add_meal`, `update_meal`, `delete_meal`, `list_saved_foods`, `get_profile`, `update_profile` |
+| Weight | `get_dashboard`, `list_weights`, `log_weight` (date defaults to today), `delete_weight` |
+| Lifting (read-only) | `get_lifting`, `get_workout` |
+| Garmin (read-only) | `list_activities`, `get_daily_activity`, `get_garmin_status` — no sync tool (§6 "Garmin" login rules) |
+| Meal plan | `get_household`, `get_meal_plan` (no `start` → the current plan), `list_meal_plans`, `start_meal_plan`, `set_dinner`, `clear_dinner`, `move_dinner`, `list_planner_meals`, `add_planner_meal`, `rate_meal`, `get_meal_history` |
+| Want to make | `list_wants`, `add_want`, `update_want`, `delete_want` |
+| Shopping | `get_shopping_list`, `add_shopping_item` (no `week` → the current plan's list), `update_shopping_item`, `remove_shopping_item` |
+
+`set_dinner` with `text` does what the app does in two steps — `PUT
+/slots/:date/text`, then, if still pending, `POST /slots/:date/match` — and
+returns the final entry plus `didYouMean` candidates; with `dishId` or a `kind`
+of out/leftovers/takeaway it is `PUT /slots/:date`. `add_want` likewise runs
+the match when the line is pending.
 
 ### Client diagnostics
 ```

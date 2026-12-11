@@ -78,6 +78,19 @@ Cloud VM, SQLite on disk, Caddy for TLS.
   and more). One appears only with at least 8 days per side and a real effect
   (|Cohen's d| ≥ 0.3).
 
+**Claude connector (MCP)**
+- Add HealthLog to Claude as a custom connector:
+  `https://healthlog.152.69.178.242.sslip.io/api/mcp`. Claude opens a HealthLog
+  sign-in page; sign in once and it stays connected (tokens refresh themselves).
+- Claude can then log food from a description (the same two-model estimate as
+  the chat), add, edit and delete meals, log weigh-ins, read the dashboard,
+  read lifting and Garmin activity, and run the meal plan: plan or move
+  dinners, start a plan, rate meals, keep the want-to-make list and the
+  shopping list. The meal plan is shared with your partner, so they see the
+  changes.
+- Every tool runs through the same API routes as the app, so the rules are the
+  same. To sign Claude out: `scripts/hl mcp-revoke you@example.com`.
+
 ---
 
 ## Repository layout
@@ -345,6 +358,8 @@ Windows; uses `DEPLOY_HOST` and `SSH_KEY`, defaulting to the live box):
 | Connect Garmin (once, interactive: password + MFA) | `scripts/hl garmin-login you@example.com` |
 | Garmin sync now / backfill | `scripts/hl garmin-sync you@example.com [days]` |
 | Garmin status per account | `scripts/hl garmin-status` |
+| Claude connectors (MCP) signed in, per account | `scripts/hl mcp-list` |
+| Sign every MCP client out of an account | `scripts/hl mcp-revoke you@example.com` |
 
 SQL goes through `server/cli.js` on the box, so nothing extra is installed
 there. Reads open the database read-only; password and token hashes are masked

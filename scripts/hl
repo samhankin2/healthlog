@@ -25,6 +25,8 @@
 #   scripts/hl coros-sync EMAIL [DAYS]    sync COROS now
 #   scripts/hl coros-dump EMAIL [DAYS]    raw COROS MCP replies (to tune the parsers)
 #   scripts/hl coros-last EMAIL           raw replies of that account's latest sync (no COROS call)
+#   scripts/hl mcp-list           MCP clients (Claude connectors) signed in, per account
+#   scripts/hl mcp-revoke EMAIL   sign every MCP client out of that account
 #   scripts/hl bench-status       model benchmark: runs per model, meals missing panel answers
 #   scripts/hl bench-backfill [--dry-run] [--days N] [--limit N] [--email E] [--models a,b] [--retry-failed]
 #                                 ask the 5 background models about every earlier meal (resumable)
@@ -256,6 +258,16 @@ for line in sys.stdin:
 
   coros-status)
     remote "$CLI coros status"
+    ;;
+
+  mcp-list)
+    remote "$CLI mcp list"
+    ;;
+
+  mcp-revoke)
+    email="${1:-}"
+    [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || { echo "usage: hl mcp-revoke <healthlog account email>" >&2; exit 2; }
+    remote "$CLI mcp revoke --email '$email'"
     ;;
 
   bench-status|bench-backfill)

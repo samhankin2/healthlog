@@ -17,6 +17,7 @@
  *   node server/cli.js coros last --email <email>     the raw replies of that user's latest sync (no COROS call)
  *   node server/cli.js bench status                   model benchmark: runs per model, meals still missing panel answers
  *   node server/cli.js bench backfill [--dry-run] [--email E] [--days N] [--limit N]   ask the panel about earlier meals
+ *   node server/cli.js mcp list | mcp revoke --email <email>   MCP connector sign-ins
  *   node server/cli.js invite create --note "sam"
  *   node server/cli.js invite list
  *   node server/cli.js user create --email me@example.com --password "hunter22"
@@ -48,6 +49,7 @@ import { corosStatus, dumpRaw as corosDump, readLastSync as corosLastSync, syncU
 import { ensureHousehold } from './lib/planner/household.js'
 import { importDraft, listNotes, replyToNote, splitOptions } from './lib/planner/meals.js'
 import { rememberSections } from './lib/planner/shopping.js'
+import { revokeMcpAccess } from './lib/oauth.js'
 
 function parseArgs(argv) {
   const args = { _: [] }
@@ -97,6 +99,8 @@ function usage() {
     '  node server/cli.js planner sections --email <email> < items.json   remember shopping sections [{name, section}]',
     '  node server/cli.js planner notes [--all]          notes to Claude about meals (open ones by default)',
     '  node server/cli.js planner reply --id <note id> [--resolve] [-]   reply text from stdin',
+    '  node server/cli.js mcp list                       MCP clients (Claude connectors) signed in, per account',
+    '  node server/cli.js mcp revoke --email <email>     sign every MCP client out of that account',
     '  node server/cli.js invite create [--note "who"]   print a new invite code',
     '  node server/cli.js invite list                    list invite codes',
     '  node server/cli.js invite revoke --code <code>',
@@ -547,6 +551,31 @@ async function cmdGarmin(action, args) {
   fail('usage: node server/cli.js garmin login|sync|status [--email <email>] [--days N] [--force]')
 }
 
+/** MCP connector access: who has Claude (or another MCP client) signed in, and sign it out. */
+function cmdMcp(action, args) {
+  const db = getDb()
+  if (action === 'list' || !action) {
+    const rows = db
+      .prepare(
+        `SELECT u.email, s.user_agent AS client, s.created_at AS since, s.expires_at AS expires
+           FROM sessions s JOIN users u ON u.id = s.user_id
+          WHERE s.user_agent LIKE 'mcp:%' AND s.expires_at > datetime('now')
+          ORDER BY u.email, s.created_at`,
+      )
+      .all()
+    if (rows.length === 0) console.log('No MCP clients signed in.')
+    else printTable(rows)
+    return
+  }
+  if (action === 'revoke') {
+    const user = userByEmailArg(db, args)
+    const n = revokeMcpAccess(db, user.id)
+    console.log(`signed ${user.email} out of MCP: ${n} session${n === 1 ? '' : 's'} ended, refresh tokens dropped`)
+    return
+  }
+  fail('usage: node server/cli.js mcp list | mcp revoke --email <email>')
+}
+
 async function cmdCoros(action, args) {
   const db = getDb()
   if (action === 'status') {
@@ -657,6 +686,7 @@ async function main() {
   if (group === 'coros') return cmdCoros(action, args)
   if (group === 'bench') return cmdBench(action, args)
   if (group === 'planner') return cmdPlanner(action, args)
+  if (group === 'mcp') return cmdMcp(action, args)
 
   const db = getDb()
 
