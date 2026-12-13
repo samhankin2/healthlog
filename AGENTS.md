@@ -65,6 +65,8 @@ server/               API — node:http + node:sqlite, zero runtime dependencies
   lib/partners.js     partner link (mutual by email); routes/sharing.js: share a meal, inbox, accept/dismiss
   lib/oauth.js        OAuth for the MCP connector; routes/oauth.js: sign-in page, token endpoint
   lib/mcpTools.js     MCP tool catalogue; routes/mcp.js runs each tool through the real routes
+  lib/laneway/        Laneway (the laneway frontend's API): store.js list/sits/calendar/ideas + the meal
+                      plan's "out" nights; geo.js Maps-link coordinates, Nominatim lookups, link unfurl
 sync/
   garmin_sync.py      Garmin fetcher (python-garminconnect); spawned by server/lib/garmin.js
   requirements.txt    the pinned version — the only Python dependency
@@ -88,6 +90,8 @@ qa/                   smoke / API / browser checks
                       model-bench-test.mjs: background model panel recording + scoring (AI_MOCK)
                       sharing-browser-test.mjs: partner meal sharing in headless Edge (after npm run build)
                       mcp-test.mjs: MCP connector - OAuth sign-in, every tool, refresh, scoping
+                      laneway-api-test.mjs: Laneway API with a fake Nominatim - list, sits, calendar,
+                      meal-plan out nights and conflicts, ideas, swipes, scoping
 ```
 
 ## Commands

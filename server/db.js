@@ -690,6 +690,128 @@ CREATE TABLE IF NOT EXISTS want_chat (           -- talking a project through wi
 );
 CREATE INDEX IF NOT EXISTS idx_want_chat_want ON want_chat(want_id, created_at);
 
+/* ---------- Laneway: things to do in Melbourne, per household (SPEC §6 "Laneway") ---------- */
+CREATE TABLE IF NOT EXISTS lw_places (            -- a place, activity or event on our list
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  name         TEXT NOT NULL,
+  cat          TEXT NOT NULL DEFAULT 'food',      -- food | activity | event
+  drinks       INTEGER NOT NULL DEFAULT 0,        -- food that is somewhere for a drink (date night's last stop)
+  area         TEXT,                              -- "Fitzroy", "CBD, Little Bourke St"
+  address      TEXT,
+  lat          REAL,
+  lng          REAL,
+  geo          TEXT,                              -- where lat/lng came from: link | lookup | set
+  link         TEXT,                              -- Instagram post, Maps link or website
+  note         TEXT,
+  source       TEXT NOT NULL DEFAULT 'app',       -- app | share | instagram | gmail | swipe | deal | claude
+  keen         TEXT NOT NULL DEFAULT '[]',        -- JSON: user ids of who is keen
+  tried_at     TEXT,
+  rating       INTEGER,                           -- 1-5 once tried
+  deal         TEXT,                              -- JSON { title, when, days[0-6 Mon first], ends, until, source, url }
+  event_date   TEXT,                              -- an event's own date (fixed), YYYY-MM-DD
+  event_time   TEXT,                              -- HH:MM
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  archived_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_lw_places_household ON lw_places(household_id, archived_at);
+
+CREATE TABLE IF NOT EXISTS lw_sits (              -- a house sit: where we are staying, from - to
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  name         TEXT NOT NULL,                     -- "Brunswick"
+  address      TEXT,
+  lat          REAL,
+  lng          REAL,
+  start_date   TEXT NOT NULL,
+  end_date     TEXT NOT NULL,
+  note         TEXT,
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_lw_sits_household ON lw_sits(household_id, start_date);
+
+CREATE TABLE IF NOT EXISTS lw_plans (             -- something on our calendar (not Google Calendar)
+  id            TEXT PRIMARY KEY,
+  household_id  TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  date          TEXT NOT NULL,
+  time          TEXT,                             -- HH:MM, null = any time
+  title         TEXT NOT NULL,
+  place_id      TEXT REFERENCES lw_places(id) ON DELETE SET NULL,
+  label         TEXT,                             -- Plan | Date | Tickets | Booking
+  dinner_out    INTEGER NOT NULL DEFAULT 0,       -- 1: that night's dinner is eating out (meal plan)
+  meal_entry_id TEXT,                             -- the plan_entries row we set to "out", if we did
+  note          TEXT,
+  created_by    TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_lw_plans_household ON lw_plans(household_id, date);
+
+CREATE TABLE IF NOT EXISTS lw_ideas (             -- a suggestion waiting for a yes: Instagram post, Gmail find, deal
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  source       TEXT NOT NULL,                     -- instagram | gmail | share | claude | deal
+  kind         TEXT NOT NULL DEFAULT 'post',      -- post | booking | tickets | newsletter | offer
+  handle       TEXT,                              -- @account, or the sender for mail
+  subject      TEXT,                              -- email subject
+  title        TEXT NOT NULL,
+  caption      TEXT,
+  cat          TEXT NOT NULL DEFAULT 'food',
+  drinks       INTEGER NOT NULL DEFAULT 0,
+  area         TEXT,
+  address      TEXT,
+  lat          REAL,
+  lng          REAL,
+  url          TEXT,
+  date         TEXT,                              -- a booking's or ticket's date
+  time         TEXT,
+  deal         TEXT,                              -- JSON, as on lw_places
+  place_id     TEXT REFERENCES lw_places(id) ON DELETE SET NULL, -- the place it is about, or became
+  status       TEXT NOT NULL DEFAULT 'new',       -- new | saved | ignored
+  external_key TEXT,                              -- post URL / message id: the same find is never added twice
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at  TEXT,
+  resolved_by  TEXT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lw_ideas_household ON lw_ideas(household_id, status, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_lw_ideas_key ON lw_ideas(household_id, external_key) WHERE external_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS lw_votes (             -- swipe to decide: one person's keen / not for me
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  target       TEXT NOT NULL,                     -- idea:<id> | place:<id>
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  keen         INTEGER NOT NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (target, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_lw_votes_household ON lw_votes(household_id);
+
+CREATE TABLE IF NOT EXISTS lw_accounts (          -- Instagram accounts we follow for ideas
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  handle       TEXT NOT NULL,                     -- without @, lower case
+  added_by     TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (household_id, handle)
+);
+
+CREATE TABLE IF NOT EXISTS lw_settings (
+  household_id TEXT PRIMARY KEY REFERENCES households(id) ON DELETE CASCADE,
+  meal_sync    INTEGER NOT NULL DEFAULT 1         -- dinners out on our calendar show in the meal plan
+);
+
+CREATE TABLE IF NOT EXISTS lw_geocache (          -- address lookups, so each is asked once
+  query        TEXT PRIMARY KEY,
+  lat          REAL,
+  lng          REAL,
+  label        TEXT,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shopping_lists_week   ON shopping_lists(household_id, week_start);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shopping_items_key    ON shopping_items(list_id, name_key);
 

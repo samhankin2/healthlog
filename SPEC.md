@@ -343,6 +343,29 @@ dish's method, `notes` a project's running notes). `want_chat`: a project's
 conversation (`want_id` cascade, `role` me|ai, `body`, `created_by`). Later milestones add reviews, freezer
 stock, photos and shopping lists; every planner table carries `household_id`.
 
+### Laneway tables
+
+Laneway (§6 "Laneway") stores its data per meal-planner **household**, so
+the two linked partners share it. `lw_places`: a place, activity or event on
+our list (`name`, `cat` food|activity|event, `drinks` 1 for somewhere for a
+drink, `area`, `address`, `lat`/`lng` with `geo` link|lookup|set, `link`,
+`note`, `source`, `keen` JSON array of member ids, `tried_at`, `rating` 1–5,
+`deal` JSON `{title, when, days[0–6 Monday first], ends, until, source, url}`,
+`event_date`/`event_time` for an event's own date, `archived_at`).
+`lw_sits`: a house sit (`name`, `address`, `lat`/`lng`, `start_date`,
+`end_date`). `lw_plans`: our own calendar, kept apart from Google Calendar
+(`date`, `time` HH:MM or null, `title`, `place_id` set null, `label`,
+`dinner_out`, `meal_entry_id` the `plan_entries` row we marked "out").
+`lw_ideas`: a suggestion waiting for a yes (`source`
+instagram|gmail|share|claude|deal, `kind` post|booking|tickets|newsletter|offer,
+`handle`, `subject`, `title`, `caption`, place fields, `date`/`time`, `deal`,
+`place_id`, `status` new|saved|ignored, `external_key` unique per household).
+`lw_votes` (`target` idea:&lt;id&gt;|place:&lt;id&gt;, `user_id`, `keen`): swipe to
+decide. `lw_accounts` (`household_id`, `handle`): Instagram accounts we
+follow. `lw_settings` (`meal_sync`, default on). `lw_geocache` (`query`
+lower case, `lat`/`lng` null for a miss): every address lookup, asked once.
+All `lw_*` tables with `household_id` move with a household merge.
+
 ### Model benchmark table
 
 `model_runs` (`analysis_id` → analyses, cascade; `user_id`; `model`; `role`
@@ -1278,6 +1301,64 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   Unlinking alone never splits a household.
 - All planner reads and writes are scoped to the caller's household. A row from
   another household answers `404`, never `403`.
+
+### Laneway
+
+Sam and Chloe's Melbourne list: food, activities and events to try, their
+house sits, their own calendar and ideas waiting for a yes. The client is
+the separate **laneway** frontend (its own repo and Pages site, same origin
+as this one; same sign-in token). Every route resolves the caller's
+household as the meal planner does (`ensureHousehold`) and scopes to it.
+```
+GET    /api/laneway/state      -> 200 { ok, members:[{id,name,me}], settings:{mealSync}, places[], sits[], plans[],
+                                        ideas[] (new + settled in the last 14 days, each with votes[]), accounts['@h'],
+                                        myVotes:[{target,keen}] }
+PUT    /api/laneway/settings { mealSync } -> 200 { ok, settings, marked }   # on: marks upcoming dinners out
+POST   /api/laneway/places { name, cat?, drinks?, area?, address?, lat?, lng?, link?, note?, source?, keen?,
+                             tried?, rating?, deal?, eventDate?, eventTime? } -> 201 { ok, place }
+                             # keen defaults to the caller. No lat/lng: a Maps link's coordinates, else a
+                             # lookup of address or "name, area" (Nominatim, GEOCODE_URL, cached)
+PUT    /api/laneway/places/:id { any of the above }  -> 200 { ok, place }   # rating marks tried; tried:false clears it
+DELETE /api/laneway/places/:id -> 200 { ok, removed }   # archived; its plans stay as plain plans
+POST   /api/laneway/sits { name, address?, start, end, note? } -> 201 { ok, sit }   # located like a place
+PUT    /api/laneway/sits/:id, DELETE /api/laneway/sits/:id
+POST   /api/laneway/plans { date, time?, title?|placeId, label?, dinnerOut?, note?, replaceMeal? }
+                             -> 201 { ok, plan, meal:{ status:'set'|'already'|'conflict'|'off'|'none', planned? } }
+PUT    /api/laneway/plans/:id { same, all optional } -> 200 { ok, plan, meal }
+DELETE /api/laneway/plans/:id -> 200 { ok, removed }
+POST   /api/laneway/ideas { source, kind?, title, caption?, cat?, area?, address?, url?, handle?, subject?, date?, time?,
+                            deal?, placeId?, externalKey? } -> 201 { ok, idea, created:true } | 200 created:false (same key)
+POST   /api/laneway/ideas/:id/accept { keen?, replaceMeal? } -> 200 { ok, idea, place, plan, meal }   # 409 settled
+POST   /api/laneway/ideas/:id/ignore -> 200 { ok, idea }
+POST   /api/laneway/swipes { type:'idea'|'place', id, keen } -> 200 { ok, match, place }
+POST   /api/laneway/accounts { handle } -> 200 { ok, accounts };  DELETE /api/laneway/accounts/:handle
+POST   /api/laneway/unfurl { url?, text? } -> 200 { ok, draft:{ url, name, area, address, caption, handle, lat, lng, cat,
+                             drinks, source } }   # fetches only instagram.com and Google Maps hosts (no SSRF);
+                             # 30 per 15 min per user
+```
+
+Rules:
+
+- **A dinner out reaches the meal plan.** A plan with `dinnerOut` (default:
+  a food place, not `drinks`, with no time or 17:00 or later) marks that
+  night `kind:'out'`, `raw:'Out: <title>'`, `note:'From Laneway'` when the
+  night is empty. A night with a meal planned is left alone and reported as
+  `conflict` (the client asks; `replaceMeal:true` swaps it). Deleting, moving
+  or un-dinnering the plan clears the night only if it is still the "out" we
+  set and no other dinner-out plan is on that date (then that one takes it
+  over). `mealSync:false` stops all of this; turning it on marks upcoming
+  dinners out, never over a planned meal.
+- **Ideas need a yes.** Nothing from Instagram, Gmail or Claude lands on the
+  list or calendar until someone taps Save / Add. A booking or tickets idea
+  with a date becomes a plan (a booking also makes or reuses the place);
+  anything else becomes a place. `externalKey` (or the URL) makes adding
+  idempotent, so an ignored find never comes back.
+- **Swipe to decide.** Each of us swipes on our own phone. Both keen on an
+  idea saves it with both keen; keen on a place adds you to its keen list.
+- **Instagram and Gmail** have no API that lets this server read a feed or an
+  inbox, so finds arrive three ways: the share sheet (the PWA's share target
+  posts to `#/share`), a pasted link (unfurl), and the MCP connector's
+  `laneway_add_idea` (Claude reading Gmail or a post with the user).
 
 ### MCP connector
 ```

@@ -468,10 +468,119 @@ export const TOOLS = [
     annotations: DELETE,
     run: (a, call) => call('DELETE', `/api/planner/shopping/items/${e(a.id)}`),
   },
+
+  /* ================= Laneway: our Melbourne list ================= */
+  {
+    name: 'laneway_overview',
+    title: 'Laneway: our list, sits and calendar',
+    description:
+      'Everything in Laneway (Sam and Chloe\'s Melbourne things-to-do app): places on the list (food, activities, events; tried or not, ' +
+      'who is keen, deals), house sits (where we are staying, from - to), our own calendar (kept apart from Google Calendar) and ideas ' +
+      'waiting for a yes. Use it before adding, to avoid doubles and to match a booking to a place (placeId).',
+    inputSchema: obj({}),
+    annotations: READ,
+    run: async (a, call) => {
+      const s = await call('GET', '/api/laneway/state')
+      return {
+        members: s.members,
+        places: s.places.map((p) => pick(p, ['id', 'name', 'cat', 'area', 'tried', 'rating', 'keen', 'deal', 'eventDate', 'eventTime'])),
+        sits: s.sits,
+        plans: s.plans.filter((p) => p.date >= today()),
+        ideas: s.ideas.filter((i) => i.status === 'new').map((i) => pick(i, ['id', 'source', 'kind', 'title', 'date', 'handle', 'externalKey'])),
+        accounts: s.accounts,
+      }
+    },
+  },
+  {
+    name: 'laneway_add_idea',
+    title: 'Laneway: suggest something',
+    description:
+      'Put a suggestion in Laneway\'s Ideas inbox for Sam and Chloe to Save or Ignore; nothing goes on their list or calendar until they say yes. ' +
+      'Use source "gmail" for finds in email (kind booking or tickets with date and time: accepting puts it on their calendar; ' +
+      'newsletter or offer: accepting saves the place, with deal for an offer) and "instagram" for a post from an account they follow (handle, url). ' +
+      'Pass externalKey (the email message id or post URL): the same find is never added twice. For a booking at a place already on the list, pass placeId.',
+    inputSchema: obj(
+      {
+        source: S('Where it was found', { enum: ['gmail', 'instagram', 'claude', 'deal'] }),
+        kind: S('What it is', { enum: ['post', 'booking', 'tickets', 'newsletter', 'offer'] }),
+        title: S('The place or thing, short: "Tipo 00" or "Rooftop cinema summer season"'),
+        caption: S('A line or two of detail (the post caption, what the email says)'),
+        cat: S('food | activity | event', { enum: ['food', 'activity', 'event'] }),
+        drinks: B('Food place that is really somewhere for a drink'),
+        area: S('Suburb or street, e.g. "Brunswick, Sydney Rd"'),
+        address: S('Street address, if known (used to work out distances)'),
+        handle: S('Instagram @account, or the email sender'),
+        subject: S('Email subject'),
+        url: S('Post URL, booking link or website'),
+        date: DATE('A booking or ticket date'),
+        time: S('A booking or ticket time, HH:MM 24-hour', { pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }),
+        placeId: S('A place already on the list this is about (from laneway_overview)'),
+        deal: obj(
+          {
+            title: S('The offer, e.g. "Half-price pizzas"'),
+            when: S('When it runs, in words'),
+            days: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 }, description: 'Weekdays it runs, 0 = Monday' },
+            ends: S('When it ends, in words'),
+            until: DATE('Last day of the offer'),
+            source: S('Where the deal was seen'),
+            url: S('Booking or offer link'),
+          },
+          ['title'],
+        ),
+        externalKey: S('Email message id or post URL, so the same find is never added twice'),
+      },
+      ['source', 'title'],
+    ),
+    annotations: WRITE,
+    run: (a, call) => call('POST', '/api/laneway/ideas', { body: a }),
+  },
+  {
+    name: 'laneway_add_place',
+    title: 'Laneway: save a place to our list',
+    description: 'Save a place, activity or event straight onto the Laneway list (only when the user asks to save it; otherwise suggest it with laneway_add_idea).',
+    inputSchema: obj(
+      {
+        name: S('Name'),
+        cat: S('food | activity | event', { enum: ['food', 'activity', 'event'] }),
+        drinks: B('Somewhere for a drink'),
+        area: S('Suburb or street'),
+        address: S('Street address'),
+        link: S('Maps link, website or post'),
+        note: S('A note, e.g. "Get the pork buns"'),
+        eventDate: DATE('An event\'s date'),
+        eventTime: S('An event\'s start time, HH:MM 24-hour', { pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }),
+      },
+      ['name'],
+    ),
+    annotations: WRITE,
+    run: (a, call) => call('POST', '/api/laneway/places', { body: { ...a, source: 'claude' } }),
+  },
+  {
+    name: 'laneway_plan',
+    title: 'Laneway: put something on our calendar',
+    description:
+      'Add a plan to Sam and Chloe\'s Laneway calendar (not Google Calendar). A dinner out marks that night "out" in the meal plan; ' +
+      'if a meal is already planned that night the reply says conflict and the meal is left alone unless replaceMeal is true (ask first).',
+    inputSchema: obj(
+      {
+        date: DATE('The day'),
+        time: S('HH:MM 24-hour', { pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }),
+        title: S('What it is (or give placeId)'),
+        placeId: S('A place on the list'),
+        dinnerOut: B('That night\'s dinner is eating out (default: yes for a food place in the evening)'),
+        replaceMeal: B('Replace a meal already planned that night with eating out'),
+        note: S('A note'),
+      },
+      ['date'],
+    ),
+    annotations: WRITE,
+    run: (a, call) => call('POST', '/api/laneway/plans', { body: a }),
+  },
 ]
 
 export const INSTRUCTIONS =
   'HealthLog is the user\'s own weight, food and meal-plan tracker. Dates are YYYY-MM-DD in the user\'s local calendar - ' +
   'pass today\'s date explicitly when you know it. To log food from a description use log_food (it runs HealthLog\'s ' +
   'two-model estimate); use add_meal only for exact numbers. The meal plan is shared with the user\'s partner, so changes ' +
-  'to dinners, wants and the shopping list are visible to both. Ask before deleting anything.'
+  'to dinners, wants and the shopping list are visible to both. Laneway (the laneway_ tools) is the couple\'s shared list of ' +
+  'things to do in Melbourne; suggest finds with laneway_add_idea rather than saving them. Ask before deleting anything.'

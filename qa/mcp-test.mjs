@@ -235,7 +235,7 @@ async function run() {
   eq('ping', r.json?.result, {})
   r = await rpc(T, 'tools/list')
   const names = (r.json?.result?.tools || []).map((t) => t.name)
-  for (const n of ['log_food', 'list_meals', 'get_dashboard', 'log_weight', 'get_lifting', 'list_activities', 'get_daily_activity', 'get_meal_plan', 'set_dinner', 'add_want', 'get_shopping_list']) {
+  for (const n of ['log_food', 'list_meals', 'get_dashboard', 'log_weight', 'get_lifting', 'list_activities', 'get_daily_activity', 'get_meal_plan', 'set_dinner', 'add_want', 'get_shopping_list', 'laneway_overview', 'laneway_add_idea', 'laneway_add_place', 'laneway_plan']) {
     ok(`tools/list: ${n}`, names.includes(n))
   }
   ok('tools/list: every tool has a schema and hints', (r.json?.result?.tools || []).every((t) => t.inputSchema?.type === 'object' && typeof t.annotations?.readOnlyHint === 'boolean'))
@@ -351,6 +351,21 @@ async function run() {
   eq('list_wants', t.data?.wants?.map((w) => w.id), [wantId])
   t = await tool(T, 'delete_want', { id: wantId })
   ok('delete_want', !t.isError)
+
+  /* Laneway */
+  t = await tool(T, 'laneway_add_idea', { source: 'gmail', kind: 'tickets', title: 'Rooftop cinema', date: '2026-12-18', time: '20:30', externalKey: 'msg-qa-1' })
+  ok('laneway_add_idea: added', t.data?.created === true && t.data?.idea?.kind === 'tickets', t.text.slice(0, 300))
+  t = await tool(T, 'laneway_add_idea', { source: 'gmail', title: 'Rooftop cinema again', externalKey: 'msg-qa-1' })
+  eq('laneway_add_idea: same message not added twice', t.data?.created, false)
+  t = await tool(T, 'laneway_add_place', { name: 'Hosier Lane street art', cat: 'activity', area: 'CBD' })
+  const lwPlace = t.data?.place?.id
+  ok('laneway_add_place', Boolean(lwPlace) && t.data?.place?.source === 'claude', t.text.slice(0, 300))
+  t = await tool(T, 'laneway_plan', { date: '2026-12-19', time: '11:00', placeId: lwPlace })
+  ok('laneway_plan: on the calendar, not dinner', t.data?.plan?.title === 'Hosier Lane street art' && t.data?.meal?.status === 'none', t.text.slice(0, 300))
+  t = await tool(T, 'laneway_overview')
+  ok('laneway_overview', t.data?.places?.some((p) => p.id === lwPlace) && t.data?.ideas?.some((i) => i.externalKey === 'msg-qa-1'), t.text.slice(0, 300))
+  t = await tool(T, 'laneway_add_idea', { source: 'nowhere', title: 'x' })
+  ok('laneway_add_idea: bad source is an error', t.isError)
 
   t = await tool(T, 'add_shopping_item', { name: 'Coconut milk', qty: '2 tins' })
   const itemId = t.data?.item?.id
