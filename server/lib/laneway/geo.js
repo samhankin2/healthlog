@@ -109,7 +109,7 @@ export function lookupQuery({ name, area, address }) {
 /* ---------- guessing the type ---------- */
 
 const EVENT_WORDS = /\b(festival|market night|night market|gig|concert|tickets?|exhibition|triennial|screening|cinema|film|show|season|launch|fireworks|match|test|grand final|comedy|theatre|theater|opening|pop[- ]?up|live music|jazz|dj|parade|on now|this weekend)\b/i
-const FOOD_WORDS = /\b(eat|eats|food|restaurant|cafe|café|coffee|bakery|croissant|pizza|pasta|ramen|pho|dumplings?|bao|buns?|burgers?|tacos?|sushi|bar|wine|cocktails?|beer|brewery|pub|spritz|gelato|ice cream|soft serve|cake|dessert|brunch|lunch|dinner|breakfast|menu|chef|kitchen|trattoria|bistro|hoppers?|curry|noodles?|bbq|yum cha|banquet|deli|sandwich|bagels?)\b/i
+const FOOD_WORDS = /\b(eat|eats|food|restaurant|ristorante|cafe|café|caffe|coffee|espresso|roasters?|bakery|bakehouse|patisserie|pasticceria|croissant(erie)?|pizza|pizzeria|pasta|ramen|pho|dumplings?|bao|buns?|burgers?|tacos?|taqueria|sushi|izakaya|bar|wine|cocktails?|beer|brewery|pub|spritz|gelato|gelateria|ice cream|creamery|soft serve|cakes?|dessert|donuts?|brunch|lunch|dinner|breakfast|menu|chef|kitchen|eatery|canteen|diner|trattoria|osteria|bistro|brasserie|hoppers?|curry|noodles?|bbq|grill|yum cha|banquet|deli|sandwich|bagels?)\b/i
 const DRINK_WORDS = /\b(bar|wine bar|cocktails?|rooftop|pub|brewery|spritz|happy hour|beer garden|taproom|negroni)\b/i
 
 export function guessCat(text) {
@@ -216,6 +216,9 @@ export async function unfurl(rawUrl, text = '') {
     if (fromMaps) {
       draft.name = fromMaps.name
       draft.address = fromMaps.address
+      // "299 Lygon St, Carlton VIC 3053, Australia" -> area "Carlton"
+      const suburb = fromMaps.address?.split(',').map((p) => p.replace(/\b(VIC|Victoria|Australia|\d{4})\b/gi, '').trim()).filter(Boolean)
+      if (suburb && suburb.length > 1) draft.area = suburb[suburb.length - 1]
     }
     if (page.html) {
       const title = meta(page.html, 'og:title')
