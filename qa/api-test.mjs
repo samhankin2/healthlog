@@ -457,7 +457,7 @@ async function run() {
   const agreeAnalysis = r.json?.analysis
   ok('chat: analysis returned', !!agreeAnalysis?.id)
   eq('chat: analysis modelA', agreeAnalysis?.modelA, 'claude-haiku-5-5')
-  eq('chat: analysis modelB', agreeAnalysis?.modelB, 'gpt-5.6-luna')
+  eq('chat: analysis modelB', agreeAnalysis?.modelB, 'gemini-4-argon')
   eq('chat: modelAOutput total kcal', agreeAnalysis?.modelAOutput?.total?.kcal, 400)
   eq('chat: modelBOutput total kcal', agreeAnalysis?.modelBOutput?.total?.kcal, 440)
   ok('chat: modelAOutput has confidence + notes', typeof agreeAnalysis?.modelAOutput?.confidence === 'number' && !!agreeAnalysis?.modelAOutput?.notes)

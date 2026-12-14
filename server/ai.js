@@ -16,9 +16,9 @@ import { randomUUID } from 'node:crypto'
 
 const DEFAULT_BASE_URL = 'https://opencode.ai/inference/openai/v1'
 const DEFAULT_MODEL_A = 'claude-haiku-5-5'
-// gemini-4-argon was dropped (Dec 2026): every OpenCode provider for it now
-// trains on request data, which we don't allow for health data.
-const DEFAULT_MODEL_B = 'gpt-5.6-luna'
+// Every OpenCode provider for gemini-4-argon trains on request data: the
+// account must allow "paid endpoints that train on request data" for it.
+const DEFAULT_MODEL_B = 'gemini-4-argon'
 const DEFAULT_JUDGE_MODEL = 'deepseek-v4.1-flash'
 // Fallback provider (Groq free tier, OpenAI-compatible): used when the primary
 // call fails because the key is out of credit / rate limited. Only active when
