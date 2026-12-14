@@ -1478,7 +1478,7 @@ Plus `content-type: application/json`.
 **Models** (override with env):
 ```
 AI_MODEL_A=claude-haiku-5-5
-AI_MODEL_B=gemini-4-argon
+AI_MODEL_B=gpt-5.6-luna
 AI_JUDGE_MODEL=deepseek-v4.1-flash
 ```
 
@@ -1844,7 +1844,7 @@ COMMIT_FILE=/var/lib/healthlog/commit.txt
 OPENCODE_API_KEY=<the user's fresh key>
 AI_BASE_URL=https://opencode.ai/inference/openai/v1
 AI_MODEL_A=claude-haiku-5-5
-AI_MODEL_B=gemini-4-argon
+AI_MODEL_B=gpt-5.6-luna
 AI_JUDGE_MODEL=deepseek-v4.1-flash
 AI_BENCH_MODELS=off
 ```

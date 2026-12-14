@@ -16,7 +16,9 @@ import { randomUUID } from 'node:crypto'
 
 const DEFAULT_BASE_URL = 'https://opencode.ai/inference/openai/v1'
 const DEFAULT_MODEL_A = 'claude-haiku-5-5'
-const DEFAULT_MODEL_B = 'gemini-4-argon'
+// gemini-4-argon was dropped (Dec 2026): every OpenCode provider for it now
+// trains on request data, which we don't allow for health data.
+const DEFAULT_MODEL_B = 'gpt-5.6-luna'
 const DEFAULT_JUDGE_MODEL = 'deepseek-v4.1-flash'
 // Fallback provider (Groq free tier, OpenAI-compatible): used when the primary
 // call fails because the key is out of credit / rate limited. Only active when
@@ -27,8 +29,12 @@ const DEFAULT_FALLBACK_MODEL_B = 'llama-3.1-8b-instant'
 const DEFAULT_FALLBACK_JUDGE_MODEL = 'llama-3.1-8b-instant'
 // 401/403 auth, 402 payment required, 429 rate/usage limit.
 const FALLBACK_STATUSES = new Set([401, 402, 403, 429])
+// A 400 the gateway sends when the model is only served by providers that
+// train on request data (and the account doesn't allow that). Not the
+// request's fault, so it is worth retrying on the fallback endpoint.
+const DATA_POLICY_RE = /trains? on request data|data (retention|training) policy/i
 // Measured against the live OpenCode endpoint: a two-model nutrition
-// analysis can take 5-25 s per model (gemini-4-argon is the slow one), and the
+// analysis can take 5-25 s per model (the reasoning models are the slow ones), and the
 // judge model burns extra tokens on reasoning. The old 25 s/1200-token budget
 // truncated responses to an empty string on reasoning-heavy models.
 const MODEL_TIMEOUT_MS = 45000
@@ -249,12 +255,17 @@ async function chatCompletion({ model, messages, timeoutMs, jsonMode, sessionId,
 async function chatWithFallback({ model, fallbackModel, ...rest }) {
   const first = await chatCompletion({ model, ...rest })
   const cfg = rest.cfg
-  if (first.ok || !cfg.fallback || !cfg.fallbackApiKey || !FALLBACK_STATUSES.has(first.status) || !fallbackModel) {
+  if (first.ok || !cfg.fallback || !cfg.fallbackApiKey || !canFallBack(first) || !fallbackModel) {
     return { ...first, model }
   }
   const second = await chatCompletion({ model: fallbackModel, ...rest, baseUrl: cfg.fallbackBaseUrl, apiKey: cfg.fallbackApiKey })
   if (second.ok) return { ...second, model: fallbackModel, fellBack: true }
   return { ...second, model: fallbackModel, error: `${first.error}; fallback: ${second.error}` }
+}
+
+function canFallBack(result) {
+  if (FALLBACK_STATUSES.has(result.status)) return true
+  return result.status === 400 && DATA_POLICY_RE.test(result.error || '')
 }
 
 function sessionHeader(id) {
