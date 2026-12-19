@@ -1,6 +1,8 @@
 <script lang="ts" module>
   // Survives tab switches within a session; the weight chart keeps its own range.
   let rememberedRange = 30
+  /** The last ordinary range (not Period), for the stats switch to go back to. */
+  let rememberedPlainRange = 30
 </script>
 
 <script lang="ts">
@@ -29,6 +31,8 @@
   const todayDay = today()
   const thisWeek = weekStartOf(todayDay)
   let range = $state(rememberedRange)
+  /** Mirrors rememberedPlainRange reactively for the stats switch label. */
+  let rememberedPlainRangeView = $derived(range === PERIOD ? rememberedPlainRange : range)
   let intake = $state<Intake | null>(null)
   let history = $state<IntakeHistoryDay[]>([])
   let loading = $state(true)
@@ -85,6 +89,11 @@
   /** The window shown: N completed days + today, or everything since the first log. */
   /** The dated target covering today, if any: offered as its own range. */
   let period = $derived(intake?.targetPeriod ?? app.metrics?.intake?.targetPeriod ?? null)
+  /** The stats section's own switch: the last ordinary range vs this period. */
+  let statsOptions = $derived([
+    { value: String(rememberedPlainRangeView), label: rememberedPlainRangeView === 0 ? 'All time' : `Last ${rememberedPlainRangeView} days` },
+    { value: String(PERIOD), label: 'This period' },
+  ])
   let rangeOptions = $derived(period ? [{ value: String(PERIOD), label: 'Period' }, ...RANGES] : RANGES)
   let series = $derived(
     range === PERIOD && period
@@ -177,6 +186,7 @@
   function changeRange(value: string): void {
     range = Number(value)
     rememberedRange = range
+    if (range !== PERIOD) rememberedPlainRange = range
     void load()
   }
 
@@ -331,12 +341,21 @@
     </section>
 
     <section class="metrics-section" aria-labelledby="intake-metrics-title">
+      {#if period}
+        <div class="stats-switch"><SegmentedControl options={statsOptions} value={String(range)} ariaLabel="Stats period" onchange={changeRange} /></div>
+      {/if}
       <div class="section-heading"><h2 id="intake-metrics-title">Over {rangeLabel}</h2><span>{range === PERIOD && period ? `${fmtNumber(period.kcalTarget, 0)} kcal · ${fmtShort(period.startDate)}${period.endDate ? ` – ${fmtShort(period.endDate)}` : ' onward'} · ` : ''}Completed days only — today is excluded</span></div>
-      {#if summary.loggedDays === 0}
+      {#if range === PERIOD && period && period.startDate === todayDay && intake}
+        <div class="stat-grid">
+          <StatTile label="Day 1 so far" value={fmtNumber(intake.kcal, 0)} unit="kcal" sublabel={`Target ${fmtNumber(period.kcalTarget, 0)} kcal`} />
+          <StatTile label={intake.kcal > period.kcalTarget ? 'Over target' : 'Left today'} value={intake.kcal > period.kcalTarget ? signedKcal(intake.kcal - period.kcalTarget) : fmtNumber(period.kcalTarget - intake.kcal, 0)} unit="kcal" sublabel={intake.kcal > period.kcalTarget ? 'So far today' : `Of ${fmtNumber(period.kcalTarget, 0)} kcal`} />
+          <StatTile label="Protein" value={fmtNumber(intake.proteinG, 0)} unit="g" sublabel={`Target ${fmtNumber(intake.proteinTargetG ?? period.proteinG ?? 0, 0)} g`} />
+          <StatTile label="Carbs · Fat" value={`${fmtNumber(intake.carbG, 0)} · ${fmtNumber(intake.fatG, 0)}`} unit="g" sublabel={`Targets ${intake.carbTargetG ?? '—'} · ${intake.fatTargetG ?? '—'} g`} />
+        </div>
+        <p class="quiet-empty">Your new target started today. Averages and on-target days start counting once today is done.</p>
+      {:else if summary.loggedDays === 0}
         <p class="quiet-empty">
-          {range === PERIOD && period && period.startDate === todayDay
-            ? `Your ${fmtNumber(period.kcalTarget, 0)} kcal target started today. Stats begin once today is done.`
-            : summary.partialDays > 0
+          {summary.partialDays > 0
             ? `The ${summary.partialDays} logged ${summary.partialDays === 1 ? 'day' : 'days'} in this range look only partly logged, so there is no average yet.`
             : 'No completed days with meals in this range yet.'}
         </p>
@@ -460,6 +479,7 @@
   .summary-note { display: flex; margin: 0; align-items: center; flex-wrap: wrap; gap: var(--space-1); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .summary-note strong { color: var(--color-text); }
   .period-note { margin-top: var(--space-2); }
+  .stats-switch { margin-bottom: var(--space-3); }
   .progress-track { height: 0.65rem; overflow: hidden; border-radius: var(--radius-pill); background: var(--color-surface-sunken); }
   .progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--color-accent); }
   .progress-track.over span { background: var(--color-warning); }
