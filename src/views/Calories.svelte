@@ -11,7 +11,7 @@
   import MacroBar from '../lib/components/MacroBar.svelte'
   import IntakeCarousel, { type CarouselSlide } from '../lib/panels/IntakeCarousel.svelte'
   import { actions, app, navigate } from '../lib/state.svelte'
-  import { addDays, fmtNumber, fmtShort, fmtTime, fmtWithDay, fromDateInputValue, toDateInputValue, today } from '../lib/format'
+  import { addDays, daysApart, fmtNumber, fmtShort, fmtTime, fmtWithDay, fromDateInputValue, toDateInputValue, today } from '../lib/format'
   import { KCAL_PER_KG, ON_TARGET_TOLERANCE, summarize, trimLeadingEmpty, weekStartOf, weeklyRollups } from '../lib/intakeStats'
   import type { Intake, IntakeHistoryDay } from '../lib/types'
 
@@ -22,6 +22,9 @@
     { value: '365', label: '1y' },
     { value: '0', label: 'All' },
   ]
+
+  /** Range value for "the current dated target period" (SPEC §6 "Target periods"). */
+  const PERIOD = -1
 
   const todayDay = today()
   const thisWeek = weekStartOf(todayDay)
@@ -80,10 +83,19 @@
   let dayLabel = $derived(isToday ? `Today · ${fmtWithDay(selectedDay)}` : fmtWithDay(selectedDay))
 
   /** The window shown: N completed days + today, or everything since the first log. */
-  let series = $derived(range === 0 ? trimLeadingEmpty(history) : history)
+  /** The dated target covering today, if any: offered as its own range. */
+  let period = $derived(intake?.targetPeriod ?? app.metrics?.intake?.targetPeriod ?? null)
+  let rangeOptions = $derived(period ? [{ value: String(PERIOD), label: 'Period' }, ...RANGES] : RANGES)
+  let series = $derived(
+    range === PERIOD && period
+      ? history.filter((day) => day.day >= period.startDate && (day.targetPeriodId ?? null) === period.id)
+      : range === 0 ? trimLeadingEmpty(history) : history,
+  )
   let summary = $derived(summarize(series, todayTarget, todayDay))
   let weeks = $derived(weeklyRollups(series, todayTarget))
-  let rangeLabel = $derived(range === 0 ? 'all time' : `the last ${range} days`)
+  let rangeLabel = $derived(
+    range === PERIOD && period ? 'this period so far' : range === 0 ? 'all time' : `the last ${range} days`,
+  )
 
   let slides = $derived<CarouselSlide[]>([
     { metric: 'kcal', label: 'Calories', unit: 'kcal', target: todayTarget, average: summary.avgKcal, colorVar: '--color-accent', softVar: '--color-accent-soft' },
@@ -138,16 +150,28 @@
     loading = true
     error = ''
     try {
-      const result = await actions.loadIntakeHistory(range === 0 ? 3650 : range + 1)
+      const result = await actions.loadIntakeHistory(daysToLoad())
       if (id !== requestId) return
       intake = result.intake
       history = result.history
+      // The remembered period has ended (or was deleted): fall back to 30 days.
+      if (range === PERIOD && !result.intake.targetPeriod) {
+        range = rememberedRange = 30
+        void load()
+        return
+      }
     } catch (cause) {
       if (id !== requestId) return
       error = cause instanceof Error ? cause.message : 'Could not load your calorie history.'
     } finally {
       if (id === requestId) loading = false
     }
+  }
+
+  /** Days of history to ask for: N completed days + today, the whole current period, or everything. */
+  function daysToLoad(): number {
+    if (range === PERIOD) return period ? Math.max(1, daysApart(period.startDate, todayDay) + 1) : 31
+    return range === 0 ? 3650 : range + 1
   }
 
   function changeRange(value: string): void {
@@ -294,7 +318,7 @@
         <span class="badge">{summary.loggedDays + summary.partialDays} of {summary.windowDays} days logged</span>
       </div>
       <div class="metric-card-content">
-        <div class="range-wrap"><SegmentedControl options={RANGES} value={String(range)} ariaLabel="Calorie history range" onchange={changeRange} /></div>
+        <div class="range-wrap"><SegmentedControl options={rangeOptions} value={String(range)} ariaLabel="Calorie history range" onchange={changeRange} /></div>
         {#if error}<div class="form-error" role="alert"><Icon name="alert" size={19} /><span>{error}</span></div>{/if}
         <div class="chart-wrap" aria-busy={loading}>
           {#if series.length === 0}
@@ -307,10 +331,12 @@
     </section>
 
     <section class="metrics-section" aria-labelledby="intake-metrics-title">
-      <div class="section-heading"><h2 id="intake-metrics-title">Over {rangeLabel}</h2><span>Completed days only — today is excluded</span></div>
+      <div class="section-heading"><h2 id="intake-metrics-title">Over {rangeLabel}</h2><span>{range === PERIOD && period ? `${fmtNumber(period.kcalTarget, 0)} kcal · ${fmtShort(period.startDate)}${period.endDate ? ` – ${fmtShort(period.endDate)}` : ' onward'} · ` : ''}Completed days only — today is excluded</span></div>
       {#if summary.loggedDays === 0}
         <p class="quiet-empty">
-          {summary.partialDays > 0
+          {range === PERIOD && period && period.startDate === todayDay
+            ? `Your ${fmtNumber(period.kcalTarget, 0)} kcal target started today. Stats begin once today is done.`
+            : summary.partialDays > 0
             ? `The ${summary.partialDays} logged ${summary.partialDays === 1 ? 'day' : 'days'} in this range look only partly logged, so there is no average yet.`
             : 'No completed days with meals in this range yet.'}
         </p>
