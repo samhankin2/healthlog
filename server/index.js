@@ -20,6 +20,7 @@ import { registerAuthRoutes } from './routes/auth.js'
 import { registerProfileRoutes } from './routes/profile.js'
 import { registerWeightRoutes } from './routes/weights.js'
 import { registerPhaseRoutes } from './routes/phases.js'
+import { registerTargetPeriodRoutes } from './routes/targetPeriods.js'
 import { registerDashboardRoutes } from './routes/dashboard.js'
 import { registerMealRoutes } from './routes/meals.js'
 import { registerFoodRoutes } from './routes/foods.js'
@@ -57,6 +58,7 @@ export function buildRouter() {
   registerProfileRoutes(router)
   registerWeightRoutes(router)
   registerPhaseRoutes(router)
+  registerTargetPeriodRoutes(router)
   registerDashboardRoutes(router)
   registerMealRoutes(router)
   registerFoodRoutes(router)

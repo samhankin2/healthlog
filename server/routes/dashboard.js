@@ -20,6 +20,7 @@ import {
   today,
 } from '../lib/metrics.js'
 import { profilePayload } from '../lib/shape.js'
+import { loadTargetPeriods, periodForDay, targetsForDay } from '../lib/targets.js'
 import { activityPayload, dailyActivityPayload, garminStatus } from '../lib/garmin.js'
 
 const r0 = (n) => (n === null || n === undefined ? null : Math.round(Number(n)))
@@ -57,6 +58,12 @@ export function registerDashboardRoutes(router) {
     const day = dayParam || today()
     const days = clampDays(query.get('days') ?? profile?.chartWindowDays ?? 90, 90)
 
+    // Dated targets: each day is measured against the target it had (SPEC §6 "Target periods").
+    const periods = loadTargetPeriods(db, user.id)
+    const todayTargets = targetsForDay(periods, profile, day)
+    const activePeriod = periodForDay(periods, day)
+    const nextPeriod = periods.find((p) => p.startDate > day) ?? null
+
     const entries = db
       .prepare('SELECT id, date, weight_kg FROM weight_entries WHERE user_id = ? ORDER BY date ASC')
       .all(user.id)
@@ -89,6 +96,7 @@ export function registerDashboardRoutes(router) {
     for (let i = 0; i < days; i++) {
       const d = addDaysLocal(day, -(days - 1) + i)
       const row = historyByDay.get(d)
+      const t = targetsForDay(periods, profile, d)
       intakeHistory.push({
         day: d,
         kcal: row ? r0(row.kcal) : 0,
@@ -96,6 +104,11 @@ export function registerDashboardRoutes(router) {
         carbsG: row ? r1(row.carbs_g) : 0,
         fatG: row ? r1(row.fat_g) : 0,
         partial: partial.has(d),
+        kcalTarget: t.kcalTarget,
+        proteinTargetG: t.proteinG,
+        carbTargetG: t.carbG,
+        fatTargetG: t.fatG,
+        targetPeriodId: t.periodId,
       })
     }
 
@@ -157,7 +170,12 @@ export function registerDashboardRoutes(router) {
       intake: {
         day,
         kcal: intakeBlock.kcal,
-        kcalTarget: profile?.kcalTarget ?? null,
+        kcalTarget: todayTargets.kcalTarget,
+        proteinTargetG: todayTargets.proteinG,
+        carbTargetG: todayTargets.carbG,
+        fatTargetG: todayTargets.fatG,
+        targetPeriod: activePeriod,
+        nextTargetPeriod: nextPeriod,
         proteinG: intakeBlock.proteinG,
         carbG: intakeBlock.carbG,
         fatG: intakeBlock.fatG,
@@ -171,7 +189,7 @@ export function registerDashboardRoutes(router) {
       adaptiveTdee: {
         ...adaptive,
         formulaKcal,
-        kcalTarget: profile?.kcalTarget ?? null,
+        kcalTarget: todayTargets.kcalTarget,
         watchKcal: watch && Number(watch.n) >= 7 ? r0(watch.kcal) : null,
         watchDays: watch ? Number(watch.n) : 0,
       },

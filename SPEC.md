@@ -172,6 +172,19 @@ CREATE TABLE phases (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE target_periods (             -- a dated calorie/macro target (§6 "Target periods")
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  start_date  TEXT NOT NULL,               -- YYYY-MM-DD, inclusive
+  end_date    TEXT,                        -- YYYY-MM-DD, inclusive; null = until changed
+  kcal_target INTEGER NOT NULL,
+  protein_g   INTEGER,                     -- null = the profile's macro target
+  carb_g      INTEGER,
+  fat_g       INTEGER,
+  note        TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE meals (                      -- one logged eating occasion
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -498,6 +511,25 @@ PUT    /api/phases/:id { name?, color?, startDate?, endDate? } -> 200 { ok:true,
 DELETE /api/phases/:id -> 200 { ok:true, deleted:<id> }
 ```
 
+### Target periods
+```
+GET    /api/target-periods -> 200 { ok:true, periods:[{id,startDate,endDate,kcalTarget,proteinG,carbG,fatG,note,createdAt}] }
+POST   /api/target-periods { startDate, endDate?, kcalTarget, proteinG?, carbG?, fatG?, note? } -> 201 { ok:true, period:{...} }
+PUT    /api/target-periods/:id { ...any of the above... } -> 200 { ok:true, period:{...} }
+DELETE /api/target-periods/:id -> 200 { ok:true, deleted:<id> }
+```
+A target period sets the daily targets for the days from `startDate` to
+`endDate`, both inclusive (`endDate` null = no end). A macro left null in a
+period falls back to the profile's. Days outside every period use
+`profile.kcalTarget` and the profile macros. Periods never overlap: a POST or PUT
+that would share a day with another period is a `409` naming the clash.
+
+This is how a target changes for a time without rewriting history: every
+calorie view measures each day against **that day's** target (the dashboard's
+per-day `kcalTarget` below), so adding a period from today forward leaves past
+days scored as they were. Changing `profile.kcalTarget` still moves every day
+outside a period, past ones included.
+
 ### Dashboard metrics
 ```
 GET /api/dashboard?days=90 -> 200 { ok:true, metrics:{ ...same metric names as the old tracker... } }
@@ -507,6 +539,15 @@ GET /api/dashboard?days=90 -> 200 { ok:true, metrics:{ ...same metric names as t
 `goalProgressPct`, `startWeightKg`, `goalWeightKg`, plus
 `intake:{ day, kcal, kcalTarget, proteinG, carbG, fatG, proteinPct, carbPct, fatPct }`
 and `intakeHistory:[{ day, kcal, proteinG, carbsG, fatG }]` for the last `days`.
+`intake.kcalTarget` is the target that applies on `day` (a target period's, else
+the profile's); `intake` also carries `proteinTargetG`, `carbTargetG`,
+`fatTargetG`, `targetPeriod` (the period covering `day`, or null) and
+`nextTargetPeriod` (the next one to start, or null). Each `intakeHistory` row
+carries that day's `kcalTarget`, `proteinTargetG`, `carbTargetG`,
+`fatTargetG` and `targetPeriodId` (null outside a period). Charts treat each run
+of days with the same `targetPeriodId` as its own segment: the 7-day average
+only averages days in the same segment and is not drawn across a boundary, and
+the target line steps at the boundary. `adaptiveTdee.kcalTarget` is today's target too.
 
 `metrics.adaptiveTdee` is an **observed maintenance estimate**, shown alongside —
 never written to — `profile.kcalTarget` or `activityLevel`:
@@ -1382,7 +1423,7 @@ Validation, household scoping and rate limits are therefore the app's own.
 
 | Area | Tools |
 | --- | --- |
-| Food | `log_food` (= `POST /api/chat`: the two-model pipeline, saves unless `save:false`), `list_meals`, `add_meal`, `update_meal`, `delete_meal`, `list_saved_foods`, `get_profile`, `update_profile` |
+| Food | `log_food` (= `POST /api/chat`: the two-model pipeline, saves unless `save:false`), `list_meals`, `add_meal`, `update_meal`, `delete_meal`, `list_saved_foods`, `get_profile`, `update_profile`, `list_target_periods`, `add_target_period`, `update_target_period`, `delete_target_period` |
 | Weight | `get_dashboard`, `list_weights`, `log_weight` (date defaults to today), `delete_weight` |
 | Lifting (read-only) | `get_lifting`, `get_workout` |
 | Garmin (read-only) | `list_activities`, `get_daily_activity`, `get_garmin_status` — no sync tool (§6 "Garmin" login rules) |

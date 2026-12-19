@@ -149,7 +149,8 @@ export const TOOLS = [
     name: 'update_profile',
     title: 'Update profile and targets',
     description:
-      'Change profile fields. Without kcalTarget, the target is recomputed from height/weight/age/sex/activity; an explicit kcalTarget always wins.',
+      'Change profile fields. Without kcalTarget, the target is recomputed from height/weight/age/sex/activity; an explicit kcalTarget always wins. ' +
+      'The profile target applies to every day outside a target period, past days included - to change the target for a date range only, use add_target_period.',
     inputSchema: obj({
       goalWeightKg: N('Goal weight, kg'),
       kcalTarget: I('Daily calorie target'),
@@ -163,6 +164,67 @@ export const TOOLS = [
     }),
     annotations: WRITE,
     run: (a, call) => call('PUT', '/api/profile', { body: a }),
+  },
+
+  {
+    name: 'list_target_periods',
+    title: 'List dated calorie targets',
+    description:
+      'Dated target periods: a calorie (and optional macro) target that applies from startDate to endDate, inclusive. ' +
+      'Days outside every period use the profile target. Past days keep the target they had.',
+    inputSchema: obj({}),
+    annotations: READ,
+    run: (a, call) => call('GET', '/api/target-periods'),
+  },
+  {
+    name: 'add_target_period',
+    title: 'Set a calorie target for a date range',
+    description:
+      'Change the calorie target for a date range without touching history or the profile target - e.g. 2400 kcal from ' +
+      'today until the end of January. Leave endDate out for "until I change it". Macros left out use the profile\'s. ' +
+      'Periods cannot overlap: edit or delete the clashing one first.',
+    inputSchema: obj(
+      {
+        startDate: DATE('First day the target applies'),
+        endDate: DATE('Last day the target applies (inclusive); omit for no end'),
+        kcalTarget: I('Daily calorie target for the period'),
+        proteinG: I('Daily protein target, grams (omit to keep the profile\'s)'),
+        carbG: I('Daily carbohydrate target, grams (omit to keep the profile\'s)'),
+        fatG: I('Daily fat target, grams (omit to keep the profile\'s)'),
+        note: S('Why, e.g. "Cut before the wedding"'),
+      },
+      ['startDate', 'kcalTarget'],
+    ),
+    annotations: WRITE,
+    run: (a, call) => call('POST', '/api/target-periods', { body: a }),
+  },
+  {
+    name: 'update_target_period',
+    title: 'Change a dated calorie target',
+    description: 'Change a target period\'s dates, target or note. Send endDate null to make it open-ended.',
+    inputSchema: obj(
+      {
+        id: S('Target period id (from list_target_periods)'),
+        startDate: DATE('First day'),
+        endDate: { anyOf: [DATE('Last day (inclusive)'), { type: 'null' }], description: 'Last day (inclusive), or null for no end' },
+        kcalTarget: I('Daily calorie target'),
+        proteinG: { anyOf: [I('Protein, grams'), { type: 'null' }], description: 'Protein, grams; null = profile\'s' },
+        carbG: { anyOf: [I('Carbs, grams'), { type: 'null' }], description: 'Carbs, grams; null = profile\'s' },
+        fatG: { anyOf: [I('Fat, grams'), { type: 'null' }], description: 'Fat, grams; null = profile\'s' },
+        note: S('Note'),
+      },
+      ['id'],
+    ),
+    annotations: WRITE,
+    run: (a, call) => call('PUT', `/api/target-periods/${e(a.id)}`, { body: pick(a, ['startDate', 'endDate', 'kcalTarget', 'proteinG', 'carbG', 'fatG', 'note']) }),
+  },
+  {
+    name: 'delete_target_period',
+    title: 'Delete a dated calorie target',
+    description: 'Remove a target period; its days go back to the profile target. Ask the user first.',
+    inputSchema: obj({ id: S('Target period id (from list_target_periods)') }, ['id']),
+    annotations: DELETE,
+    run: (a, call) => call('DELETE', `/api/target-periods/${e(a.id)}`),
   },
 
   /* ================= Weight + dashboard ================= */

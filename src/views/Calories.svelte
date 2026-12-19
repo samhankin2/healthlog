@@ -40,8 +40,32 @@
   let dayLoadChain: Promise<void> = Promise.resolve()
 
   let profile = $derived(app.profile)
-  let target = $derived(intake?.kcalTarget ?? profile?.kcalTarget ?? null)
   let isToday = $derived(selectedDay === todayDay)
+  /** The history row for the selected day: it carries the target that applied then (SPEC §6 "Target periods"). */
+  let selectedRow = $derived(history.find((day) => day.day === selectedDay) ?? null)
+  /** A row's own target when the server sent one, else the profile's. */
+  function ownOr<T>(own: T | null | undefined, fallback: T | null): T | null {
+    return own === undefined ? fallback : own
+  }
+  let target = $derived(
+    isToday
+      ? (intake?.kcalTarget ?? profile?.kcalTarget ?? null)
+      : ownOr(selectedRow?.kcalTarget, profile?.kcalTarget ?? null),
+  )
+  let dayMacroTargets = $derived({
+    proteinG: isToday ? ownOr(intake?.proteinTargetG, profile?.proteinG ?? null) : ownOr(selectedRow?.proteinTargetG, profile?.proteinG ?? null),
+    carbG: isToday ? ownOr(intake?.carbTargetG, profile?.carbG ?? null) : ownOr(selectedRow?.carbTargetG, profile?.carbG ?? null),
+    fatG: isToday ? ownOr(intake?.fatTargetG, profile?.fatG ?? null) : ownOr(selectedRow?.fatTargetG, profile?.fatG ?? null),
+  })
+  /** Today's macro targets, for the history slides' fallback and legend. */
+  let todayMacroTargets = $derived({
+    proteinG: ownOr(intake?.proteinTargetG, profile?.proteinG ?? null),
+    carbG: ownOr(intake?.carbTargetG, profile?.carbG ?? null),
+    fatG: ownOr(intake?.fatTargetG, profile?.fatG ?? null),
+  })
+  let todayTarget = $derived(intake?.kcalTarget ?? profile?.kcalTarget ?? null)
+  let activePeriod = $derived(intake?.targetPeriod ?? null)
+  let nextPeriod = $derived(intake?.nextTargetPeriod ?? null)
   let dayMeals = $derived(app.meals.filter((meal) => meal.day === selectedDay).sort((a, b) => a.eatenAt.localeCompare(b.eatenAt)))
   /** Today comes from the server's intake; a past day is the sum of its meals. */
   let shown = $derived.by(() => {
@@ -57,21 +81,21 @@
 
   /** The window shown: N completed days + today, or everything since the first log. */
   let series = $derived(range === 0 ? trimLeadingEmpty(history) : history)
-  let summary = $derived(summarize(series, target, todayDay))
-  let weeks = $derived(weeklyRollups(series, target))
+  let summary = $derived(summarize(series, todayTarget, todayDay))
+  let weeks = $derived(weeklyRollups(series, todayTarget))
   let rangeLabel = $derived(range === 0 ? 'all time' : `the last ${range} days`)
 
   let slides = $derived<CarouselSlide[]>([
-    { metric: 'kcal', label: 'Calories', unit: 'kcal', target, average: summary.avgKcal, colorVar: '--color-accent', softVar: '--color-accent-soft' },
-    { metric: 'proteinG', label: 'Protein', unit: 'g', target: profile?.proteinG ?? null, average: summary.avgProteinG, colorVar: '--color-protein', softVar: '--color-protein-soft' },
-    { metric: 'carbsG', label: 'Carbs', unit: 'g', target: profile?.carbG ?? null, average: summary.avgCarbsG, colorVar: '--color-carb', softVar: '--color-carb-soft' },
-    { metric: 'fatG', label: 'Fat', unit: 'g', target: profile?.fatG ?? null, average: summary.avgFatG, colorVar: '--color-fat', softVar: '--color-fat-soft' },
+    { metric: 'kcal', label: 'Calories', unit: 'kcal', target: todayTarget, average: summary.avgKcal, colorVar: '--color-accent', softVar: '--color-accent-soft' },
+    { metric: 'proteinG', label: 'Protein', unit: 'g', target: todayMacroTargets.proteinG, average: summary.avgProteinG, colorVar: '--color-protein', softVar: '--color-protein-soft' },
+    { metric: 'carbsG', label: 'Carbs', unit: 'g', target: todayMacroTargets.carbG, average: summary.avgCarbsG, colorVar: '--color-carb', softVar: '--color-carb-soft' },
+    { metric: 'fatG', label: 'Fat', unit: 'g', target: todayMacroTargets.fatG, average: summary.avgFatG, colorVar: '--color-fat', softVar: '--color-fat-soft' },
   ])
 
   let macroTargets = $derived([
-    { key: 'protein', label: 'Protein', eaten: shown.proteinG, goal: profile?.proteinG ?? null },
-    { key: 'carb', label: 'Carbs', eaten: shown.carbG, goal: profile?.carbG ?? null },
-    { key: 'fat', label: 'Fat', eaten: shown.fatG, goal: profile?.fatG ?? null },
+    { key: 'protein', label: 'Protein', eaten: shown.proteinG, goal: dayMacroTargets.proteinG },
+    { key: 'carb', label: 'Carbs', eaten: shown.carbG, goal: dayMacroTargets.carbG },
+    { key: 'fat', label: 'Fat', eaten: shown.fatG, goal: dayMacroTargets.fatG },
   ])
   let hasMacroTargets = $derived(macroTargets.some((macro) => macro.goal !== null && macro.goal > 0))
 
@@ -202,6 +226,11 @@
         {:else}
           <p class="summary-note">Set a daily calorie target in Settings to track what remains.</p>
         {/if}
+        {#if isToday && activePeriod}
+          <p class="summary-note period-note"><Icon name="calendar" size={15} /> {activePeriod.note ? `${activePeriod.note}: ` : ''}{fmtNumber(activePeriod.kcalTarget, 0)} kcal {activePeriod.endDate ? `until ${fmtShort(activePeriod.endDate)}` : 'from ' + fmtShort(activePeriod.startDate)}</p>
+        {:else if isToday && nextPeriod}
+          <p class="summary-note period-note"><Icon name="calendar" size={15} /> {fmtNumber(nextPeriod.kcalTarget, 0)} kcal from {fmtShort(nextPeriod.startDate)}{nextPeriod.endDate ? ` to ${fmtShort(nextPeriod.endDate)}` : ''}</p>
+        {/if}
       </div>
 
       <div class="today-macros">
@@ -320,10 +349,10 @@
             label="Average protein"
             value={fmtNumber(summary.avgProteinG ?? 0, 0)}
             unit="g/day"
-            sublabel={profile?.proteinG ? `Target ${fmtNumber(profile.proteinG, 0)} g` : `Carbs ${fmtNumber(summary.avgCarbsG ?? 0, 0)} g · Fat ${fmtNumber(summary.avgFatG ?? 0, 0)} g`}
+            sublabel={todayMacroTargets.proteinG ? `Target ${fmtNumber(todayMacroTargets.proteinG, 0)} g` : `Carbs ${fmtNumber(summary.avgCarbsG ?? 0, 0)} g · Fat ${fmtNumber(summary.avgFatG ?? 0, 0)} g`}
           />
-          {#if profile?.proteinG}
-            <StatTile label="Carbs · Fat" value={`${fmtNumber(summary.avgCarbsG ?? 0, 0)} · ${fmtNumber(summary.avgFatG ?? 0, 0)}`} unit="g/day" sublabel={`Targets ${profile.carbG ?? '—'} · ${profile.fatG ?? '—'} g`} />
+          {#if todayMacroTargets.proteinG}
+            <StatTile label="Carbs · Fat" value={`${fmtNumber(summary.avgCarbsG ?? 0, 0)} · ${fmtNumber(summary.avgFatG ?? 0, 0)}`} unit="g/day" sublabel={`Targets ${todayMacroTargets.carbG ?? '—'} · ${todayMacroTargets.fatG ?? '—'} g`} />
           {/if}
           {#if summary.avgWeekday !== null && summary.avgWeekend !== null}
             <StatTile label="Weekend average" value={fmtNumber(summary.avgWeekend, 0)} unit="kcal" sublabel={`${signedKcal(summary.avgWeekend - summary.avgWeekday)} vs weekdays (${fmtNumber(summary.avgWeekday, 0)})`} />
@@ -404,6 +433,7 @@
   .today-kcal span { color: var(--color-text-muted); font-size: var(--text-lg); font-weight: var(--weight-medium); letter-spacing: 0; }
   .summary-note { display: flex; margin: 0; align-items: center; flex-wrap: wrap; gap: var(--space-1); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .summary-note strong { color: var(--color-text); }
+  .period-note { margin-top: var(--space-2); }
   .progress-track { height: 0.65rem; overflow: hidden; border-radius: var(--radius-pill); background: var(--color-surface-sunken); }
   .progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--color-accent); }
   .progress-track.over span { background: var(--color-warning); }

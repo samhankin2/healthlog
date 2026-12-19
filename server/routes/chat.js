@@ -12,11 +12,12 @@ import { requireUser } from '../auth.js'
 import { readJsonBody, sendJson, HttpError } from '../lib/http.js'
 import { alias, asObject, clampInt, requireString } from '../lib/validate.js'
 import { isISODate, sumIntake, today } from '../lib/metrics.js'
-import { chatMessagePayload } from '../lib/shape.js'
+import { chatMessagePayload, profilePayload } from '../lib/shape.js'
 import { analysisPayload, runAnalysis, userTextFromPrompt } from '../ai.js'
 import { findMeal, insertMeal } from '../lib/meals.js'
 import { chatByUser } from '../lib/ratelimit.js'
 import { recordPrimaryRuns, startBench } from '../lib/modelBench.js'
+import { loadTargetPeriods, targetsForDay } from '../lib/targets.js'
 
 /** In-memory idempotency cache: `${userId}|${key}` → {at, body}. */
 const replyCache = new Map()
@@ -179,7 +180,8 @@ export function registerChatRoutes(router) {
       ? {
           currentWeightKg: latestWeight ? Number(latestWeight.weight_kg) : (profileRow.start_weight_kg ?? null),
           goalWeightKg: profileRow.goal_weight_kg ?? null,
-          kcalTarget: profileRow.kcal_target ?? null,
+          // The target that applies today, which a dated target period can override.
+          kcalTarget: targetsForDay(loadTargetPeriods(db, user.id), profilePayload(profileRow), day).kcalTarget,
           heightCm: profileRow.height_cm ?? null,
           sex: profileRow.sex ?? null,
           age: profileRow.age ?? null,

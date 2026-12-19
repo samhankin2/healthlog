@@ -170,7 +170,14 @@ export interface Analysis {
 export interface Intake {
   day: DayString
   kcal: number
+  /** The target that applies on `day`: a target period's, else the profile's. */
   kcalTarget: number | null
+  proteinTargetG?: number | null
+  carbTargetG?: number | null
+  fatTargetG?: number | null
+  /** The target period covering `day`, and the next one to start (SPEC §6 "Target periods"). */
+  targetPeriod?: TargetPeriod | null
+  nextTargetPeriod?: TargetPeriod | null
   proteinG: number
   carbG: number
   fatG: number
@@ -183,6 +190,26 @@ export interface IntakeHistoryDay extends Nutrition {
   day: DayString
   /** Logged, but far below the person's usual day: left out of averages (SPEC §6). */
   partial?: boolean
+  /** That day's own targets (a target period's, else the profile's). */
+  kcalTarget?: number | null
+  proteinTargetG?: number | null
+  carbTargetG?: number | null
+  fatTargetG?: number | null
+  /** The target period the day falls in; null outside every period. Charts segment on it. */
+  targetPeriodId?: string | null
+}
+
+/** A dated calorie/macro target (SPEC §6 "Target periods"). Null macros use the profile's. */
+export interface TargetPeriod {
+  id: string
+  startDate: DayString
+  endDate: DayString | null
+  kcalTarget: number
+  proteinG: number | null
+  carbG: number | null
+  fatG: number | null
+  note: string | null
+  createdAt: Timestamp
 }
 
 export interface Metrics {
@@ -387,6 +414,9 @@ export type WeightInput = Pick<WeightEntry, 'date' | 'weightKg'> & { note?: stri
 export type WeightPatch = Partial<WeightInput>
 export type PhaseInput = Pick<Phase, 'name' | 'startDate'> & Partial<Pick<Phase, 'color' | 'endDate'>>
 export type PhasePatch = Partial<PhaseInput>
+export type TargetPeriodInput = Pick<TargetPeriod, 'startDate' | 'kcalTarget'> &
+  Partial<Pick<TargetPeriod, 'endDate' | 'proteinG' | 'carbG' | 'fatG' | 'note'>>
+export type TargetPeriodPatch = Partial<TargetPeriodInput>
 export type MealItemInput = Nutrition & { name: string; quantity?: string | null; foodId?: string | null }
 export type MealInput = Nutrition & {
   name: string

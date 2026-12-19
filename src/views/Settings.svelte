@@ -7,6 +7,7 @@
   import CronometerCard from '../lib/components/CronometerCard.svelte'
   import CorosCard from '../lib/components/CorosCard.svelte'
   import PartnerCard from '../lib/components/PartnerCard.svelte'
+  import TargetPeriodsCard from '../lib/components/TargetPeriodsCard.svelte'
   import { actions, app, navigate } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { logout } from '../lib/auth'
@@ -191,7 +192,7 @@
       <div class="metric-card-header"><div class="metric-card-heading"><span class="metric-card-icon"><Icon name="flame" size={20} /></span><h2 class="metric-card-title" id="nutrition-title">Daily nutrition</h2></div></div>
       <div class="metric-card-content">
         <div class="settings-grid nutrition-grid">
-          <div class="field"><label class="field-label" for="settings-kcal">Calorie target</label><div class="field-with-unit"><input class="field-input" id="settings-kcal" type="number" inputmode="numeric" min="0" max="20000" step="1" placeholder="2000" bind:value={kcalTarget} disabled={saving} /><span class="field-unit">kcal</span></div><p class="field-hint">Your explicit target is kept when profile details change.</p></div>
+          <div class="field"><label class="field-label" for="settings-kcal">Calorie target</label><div class="field-with-unit"><input class="field-input" id="settings-kcal" type="number" inputmode="numeric" min="0" max="20000" step="1" placeholder="2000" bind:value={kcalTarget} disabled={saving} /><span class="field-unit">kcal</span></div><p class="field-hint">Applies to every day outside a dated target, past days included. To change it for a while without touching history, add a dated target below.</p></div>
           <fieldset class="macro-fieldset" disabled={saving}>
             <legend>Daily macro targets <span>(≈ {macroKcal} kcal)</span></legend>
             <div class="macro-settings-grid">
@@ -212,6 +213,14 @@
     {#if error}<p class="form-error" role="alert"><Icon name="alert" size={19} /> {error}</p>{/if}
     <button class="button button--primary save-settings" type="submit" disabled={saving}>{#if saving}<span class="spinner" aria-hidden="true"></span> Saving…{:else}<Icon name="check" size={19} /> Save settings{/if}</button>
   </form>
+
+  <section class="metric-card settings-card" aria-labelledby="periods-title">
+    <div class="metric-card-header"><div class="metric-card-heading"><span class="metric-card-icon"><Icon name="calendar" size={20} /></span><h2 class="metric-card-title" id="periods-title">Dated calorie targets</h2></div></div>
+    <div class="metric-card-content">
+      <p class="card-note">Set a different target for a date range — a cut, a bulk, a holiday. Days before it keep the target they had, and when it ends you go back to your everyday target. Charts score each day against its own target, and the 7-day average starts fresh at each period's edge.</p>
+      <TargetPeriodsCard />
+    </div>
+  </section>
 
   <section class="metric-card settings-card" aria-labelledby="ai-models-title">
     <div class="metric-card-header">

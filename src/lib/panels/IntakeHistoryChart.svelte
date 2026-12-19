@@ -6,6 +6,7 @@
     metric: IntakeMetric
     label: string
     unit: 'kcal' | 'g'
+    /** Fallback target for days that do not carry their own (each row's target wins). */
     target: number | null
     /** CSS custom properties for the bar fill and today's lighter fill. */
     colorVar: string
@@ -28,7 +29,7 @@
     Tooltip,
   } from 'chart.js'
   import { fmtNumber, fmtShort, fmtWithDay } from '../format'
-  import { rollingAverage } from '../intakeStats'
+  import { rollingAverage, sameSegment, targetOf } from '../intakeStats'
   import type { DayString, IntakeHistoryDay } from '../types'
 
   Chart.register(BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip)
@@ -56,7 +57,10 @@
   }
 
   const amount = (value: number): string => `${fmtNumber(value, 0)} ${spec.unit}`
-  const hasTarget = (): boolean => spec.target !== null && spec.target > 0
+  const dayTarget = (day: IntakeHistoryDay): number | null => targetOf(day, spec.metric, spec.target)
+  const hasTarget = (): boolean => days.some((day) => dayTarget(day) !== null)
+  /** The distinct targets in view, for the accessible label. */
+  const targetsInView = (): number[] => [...new Set(days.map(dayTarget).filter((t): t is number => t !== null))]
 
   // A snapshot so Chart.js never holds Svelte proxies.
   function snapshot(): { rows: IntakeHistoryDay[]; avg: (number | null)[] } {
@@ -91,6 +95,14 @@
         pointHoverRadius: 3,
         tension: 0.3,
         spanGaps: true,
+        // Each target period is its own trend: never draw the line across a boundary.
+        segment: {
+          borderColor: (ctx) => {
+            const a = rows[ctx.p0DataIndex]
+            const b = rows[ctx.p1DataIndex]
+            return a && b && !sameSegment(a, b) ? 'transparent' : undefined
+          },
+        },
         order: 1,
       },
     ]
@@ -98,10 +110,12 @@
       sets.push({
         type: 'line',
         label: 'Target',
-        data: rows.map(() => spec.target),
+        data: rows.map(dayTarget),
         borderColor: theme.muted,
         borderWidth: 1.5,
         borderDash: [6, 5],
+        // A new target period steps the line halfway between the two days.
+        stepped: 'middle',
         pointRadius: 0,
         pointHoverRadius: 0,
         order: 2,
@@ -146,9 +160,10 @@
                 const lines = spec.metric === 'kcal'
                   ? [`Protein ${fmtNumber(row.proteinG, 0)} g · Carbs ${fmtNumber(row.carbsG, 0)} g · Fat ${fmtNumber(row.fatG, 0)} g`]
                   : [`${fmtNumber(row.kcal, 0)} kcal that day`]
-                if (hasTarget()) {
-                  const delta = Math.round(row[spec.metric] - (spec.target ?? 0))
-                  lines.push(delta === 0 ? 'Exactly on target' : `${delta > 0 ? '+' : '−'}${amount(Math.abs(delta))} vs target`)
+                const goal = dayTarget(row)
+                if (goal !== null) {
+                  const delta = Math.round(row[spec.metric] - goal)
+                  lines.push(delta === 0 ? `Exactly on the ${amount(goal)} target` : `${delta > 0 ? '+' : '−'}${amount(Math.abs(delta))} vs ${amount(goal)} target`)
                 }
                 if (row.partial) lines.push('Looks partly logged, so it is left out of averages')
                 return lines
@@ -203,7 +218,11 @@
   })
 
   let label = $derived(
-    `Daily ${spec.label.toLowerCase()} for ${days.length} days with a 7-day average line${hasTarget() ? ` and a target of ${amount(spec.target ?? 0)}` : ''}`,
+    `Daily ${spec.label.toLowerCase()} for ${days.length} days with a 7-day average line${
+      targetsInView().length > 1
+        ? ` and targets of ${targetsInView().map(amount).join(', ')} over different periods`
+        : hasTarget() ? ` and a target of ${amount(targetsInView()[0] ?? 0)}` : ''
+    }`,
   )
 </script>
 
