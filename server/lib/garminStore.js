@@ -9,7 +9,6 @@
  */
 import { randomUUID } from 'node:crypto'
 import { withTx } from '../db.js'
-import { addDays, PARTIAL_DAY_RULES, partialDays, today } from './metrics.js'
 
 const isDay = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
 const LOCAL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?/
@@ -282,12 +281,9 @@ export function insightsPayload(db, userId, from, to) {
     }
     return out
   })
-  // Read a margin before `from` so partial-day detection has neighbours at the range's start.
-  const intakeRows = db.prepare(`SELECT day, SUM(kcal) AS kcal, SUM(protein_g) AS protein FROM meals WHERE user_id = ? AND day >= ? AND day <= ? GROUP BY day ORDER BY day`)
-    .all(userId, addDays(from, -PARTIAL_DAY_RULES.radiusDays), to)
-  const partial = partialDays(intakeRows.map((r) => ({ day: r.day, kcal: Number(r.kcal) })), today())
-  const intake = intakeRows.filter((r) => r.day >= from)
-    .map((r) => ({ day: r.day, kcal: r.kcal, proteinG: r.protein, partial: partial.has(r.day) }))
+  const intake = db.prepare(`SELECT day, SUM(kcal) AS kcal, SUM(protein_g) AS protein FROM meals WHERE user_id = ? AND day >= ? AND day <= ? GROUP BY day ORDER BY day`)
+    .all(userId, from, to)
+    .map((r) => ({ day: r.day, kcal: r.kcal, proteinG: r.protein }))
   const weights = db.prepare('SELECT date AS day, weight_kg FROM weight_entries WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date').all(userId, from, to)
     .map((r) => ({ day: r.day, weightKg: r.weight_kg }))
   const records = db.prepare('SELECT * FROM personal_records WHERE user_id = ? ORDER BY type').all(userId)

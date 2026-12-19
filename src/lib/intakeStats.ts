@@ -6,9 +6,6 @@
  * Conventions:
  * - A day is "logged" when it has any calories. Zero-filled gaps are not
  *   counted as 0-kcal days — that would drag every average down.
- * - A logged day the server flags `partial` (far below the person's usual
- *   day, SPEC §6) is left out of every average and target count too: half a
- *   day's food is not a low-intake day. Streaks still count it as logged.
  * - Today is still in progress, so the summary statistics take only the
  *   completed days. The chart still shows today.
  * - Each day is measured against its own target (`kcalTarget` on the row,
@@ -28,10 +25,8 @@ export const ON_TARGET_TOLERANCE = 0.1
 export interface IntakeSummary {
   /** Completed days in the window, logged or not. */
   windowDays: number
-  /** Complete logged days: what the averages use. */
+  /** Logged days: what the averages use. */
   loggedDays: number
-  /** Logged days left out as likely partial. */
-  partialDays: number
   avgKcal: number | null
   avgProteinG: number | null
   avgCarbsG: number | null
@@ -56,16 +51,14 @@ export interface WeekRollup {
   /** Monday of the week. */
   weekStart: DayString
   loggedDays: number
-  partialDays: number
   avgKcal: number | null
   avgProteinG: number | null
   totalKcal: number
   avgVsTarget: number | null
 }
 
-const isLogged = (day: IntakeHistoryDay): boolean => day.kcal > 0
-/** Logged and not flagged partial: the days averages are taken over. */
-export const isComplete = (day: IntakeHistoryDay): boolean => day.kcal > 0 && !day.partial
+/** Any calories logged: the days averages are taken over. */
+export const isLogged = (day: IntakeHistoryDay): boolean => day.kcal > 0
 
 function mean(values: number[]): number | null {
   return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length
@@ -124,7 +117,7 @@ export function sameSegment(a: IntakeHistoryDay, b: IntakeHistoryDay): boolean {
 export function rollingAverage(days: IntakeHistoryDay[], window = 7, metric: IntakeMetric = 'kcal'): (number | null)[] {
   return days.map((_, index) => {
     const here = days[index]!
-    const slice = days.slice(Math.max(0, index - window + 1), index + 1).filter((day) => isComplete(day) && sameSegment(day, here))
+    const slice = days.slice(Math.max(0, index - window + 1), index + 1).filter((day) => isLogged(day) && sameSegment(day, here))
     const avg = mean(slice.map((day) => day[metric]))
     return avg === null ? null : Math.round(avg * 10) / 10
   })
@@ -164,8 +157,7 @@ function withTargets(days: IntakeHistoryDay[], fallback: number | null): { day: 
  */
 export function summarize(days: IntakeHistoryDay[], target: number | null, todayDay: DayString): IntakeSummary {
   const done = completedDays(days, todayDay)
-  const logged = done.filter(isComplete)
-  const partialCount = done.filter((day) => isLogged(day) && day.partial).length
+  const logged = done.filter(isLogged)
   const avgKcal = mean(logged.map((day) => day.kcal))
   const scored = withTargets(logged, target)
 
@@ -187,7 +179,6 @@ export function summarize(days: IntakeHistoryDay[], target: number | null, today
   return {
     windowDays: done.length,
     loggedDays: logged.length,
-    partialDays: partialCount,
     avgKcal,
     avgProteinG: mean(logged.map((day) => day.proteinG)),
     avgCarbsG: mean(logged.map((day) => day.carbsG)),
@@ -214,18 +205,17 @@ export function weeklyRollups(days: IntakeHistoryDay[], target: number | null): 
     byWeek.set(key, [...(byWeek.get(key) ?? []), day])
   }
   return Array.from(byWeek, ([weekStart, members]) => {
-    const logged = members.filter(isComplete)
+    const logged = members.filter(isLogged)
     const avgKcal = mean(logged.map((day) => day.kcal))
     return {
       weekStart,
       loggedDays: logged.length,
-      partialDays: members.filter((day) => isLogged(day) && day.partial).length,
       avgKcal,
       avgProteinG: mean(logged.map((day) => day.proteinG)),
       totalKcal: logged.reduce((sum, day) => sum + day.kcal, 0),
       avgVsTarget: mean(withTargets(logged, target).map(({ day, goal }) => day.kcal - goal)),
     }
   })
-    .filter((week) => week.loggedDays > 0 || week.partialDays > 0)
+    .filter((week) => week.loggedDays > 0)
     .sort((a, b) => b.weekStart.localeCompare(a.weekStart))
 }

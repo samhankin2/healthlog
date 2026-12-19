@@ -76,8 +76,8 @@
         label: spec.label,
         // Unlogged days are gaps, not zero bars.
         data: rows.map((day) => (day.kcal > 0 ? day[spec.metric] : null)),
-        // Today (in progress) and partly logged days are drawn faint: neither counts toward averages.
-        backgroundColor: rows.map((day) => (day.day === todayDay || day.partial ? theme.soft : theme.fill)),
+        // Today (in progress) is drawn faint: it does not count toward averages yet.
+        backgroundColor: rows.map((day) => (day.day === todayDay ? theme.soft : theme.fill)),
         borderColor: theme.fill,
         borderWidth: rows.map((day) => (day.day === todayDay ? 1.5 : 0)),
         borderRadius: dense ? 2 : 6,
@@ -165,7 +165,6 @@
                   const delta = Math.round(row[spec.metric] - goal)
                   lines.push(delta === 0 ? `Exactly on the ${amount(goal)} target` : `${delta > 0 ? '+' : '−'}${amount(Math.abs(delta))} vs ${amount(goal)} target`)
                 }
-                if (row.partial) lines.push('Looks partly logged, so it is left out of averages')
                 return lines
               },
             },
