@@ -736,8 +736,7 @@ export function buildInsights(data: InsightsPayload, from: string, to: string): 
   const goalDays = stepDays.filter((d) => isNum(d.stepGoal) && (d.steps as number) >= (d.stepGoal as number)).length
 
   // Energy (needs meals logged in HealthLog)
-  // Partly logged days would read as eating far less than the watch says was burned.
-  const intakeMap = new Map(data.intake.filter((i) => !i.partial).map((i) => [i.day, i.kcal]))
+  const intakeMap = new Map(data.intake.map((i) => [i.day, i.kcal]))
   const loggedDays = days.filter((d) => isNum(intakeMap.get(d.day)) && (intakeMap.get(d.day) as number) > 300 && isNum(d.totalKcal) && d.day < to)
   let energy: Insights['energy'] = null
   if (loggedDays.length >= 7) {

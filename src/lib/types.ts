@@ -188,8 +188,6 @@ export interface Intake {
 
 export interface IntakeHistoryDay extends Nutrition {
   day: DayString
-  /** Logged, but far below the person's usual day: left out of averages (SPEC §6). */
-  partial?: boolean
   /** That day's own targets (a target period's, else the profile's). */
   kcalTarget?: number | null
   proteinTargetG?: number | null
@@ -238,10 +236,8 @@ export interface AdaptiveTdee {
   windowStart: DayString
   windowEnd: DayString
   windowDays: number
-  /** Complete logged days used for the average (partial days excluded). */
+  /** Logged days used for the average. */
   loggedDays: number
-  /** Logged days in the window left out as likely partial. Older servers leave it out. */
-  partialDays?: number
   weighIns: number
   confidence: 'high' | 'medium' | 'low' | null
   reason: string | null
@@ -581,7 +577,7 @@ export interface InsightsPayload {
   sleep: SleepNight[]
   metrics: FitnessMetric[]
   activities: InsightActivity[]
-  intake: { day: DayString; kcal: number; proteinG: number; partial?: boolean }[]
+  intake: { day: DayString; kcal: number; proteinG: number }[]
   weights: { day: DayString; weightKg: number }[]
   records: PersonalRecord[]
   meta: {
