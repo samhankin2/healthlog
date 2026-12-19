@@ -90,6 +90,7 @@ qa/                   smoke / API / browser checks
                       model-bench-test.mjs: background model panel recording + scoring (AI_MOCK)
                       sharing-browser-test.mjs: partner meal sharing in headless Edge (after npm run build)
                       mcp-test.mjs: MCP connector - OAuth sign-in, every tool, refresh, scoping
+                      target-periods-test.mjs: dated calorie targets - routes, overlaps, per-day dashboard targets
                       laneway-api-test.mjs: Laneway API with a fake Nominatim - list, sits, calendar,
                       meal-plan out nights and conflicts, ideas, swipes, scoping
 ```

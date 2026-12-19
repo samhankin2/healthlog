@@ -113,6 +113,19 @@ CREATE TABLE IF NOT EXISTS phases (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS target_periods (      -- a dated calorie/macro target; outside every period the profile's applies
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  start_date  TEXT NOT NULL,                     -- YYYY-MM-DD, inclusive
+  end_date    TEXT,                              -- YYYY-MM-DD, inclusive; null = until changed
+  kcal_target INTEGER NOT NULL,
+  protein_g   INTEGER,                           -- null = the profile's macro target
+  carb_g      INTEGER,
+  fat_g       INTEGER,
+  note        TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS meals (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -846,6 +859,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_user_created ON chat_messages(user_
 CREATE INDEX IF NOT EXISTS idx_analyses_user_created     ON analyses(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_foods_user_name           ON foods(user_id, name);
 CREATE INDEX IF NOT EXISTS idx_phases_user_start         ON phases(user_id, start_date);
+CREATE INDEX IF NOT EXISTS idx_target_periods_user_start ON target_periods(user_id, start_date);
 CREATE INDEX IF NOT EXISTS idx_sessions_token            ON sessions(token_hash);
 CREATE INDEX IF NOT EXISTS idx_activities_user_start     ON activities(user_id, start_local);
 `

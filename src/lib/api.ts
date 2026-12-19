@@ -28,6 +28,9 @@ import type {
   Phase,
   PhaseInput,
   PhasePatch,
+  TargetPeriod,
+  TargetPeriodInput,
+  TargetPeriodPatch,
   LiftingPayload,
   ModelBenchPayload,
   Routine,
@@ -296,6 +299,22 @@ export const api = {
 
   deletePhase(id: string, options?: ApiRequestOptions): Promise<SuccessResponse & { deleted: string }> {
     return request(`/phases/${encodeURIComponent(id)}`, { method: 'DELETE' }, options)
+  },
+
+  getTargetPeriods(options?: ApiRequestOptions): Promise<SuccessResponse & { periods: TargetPeriod[] }> {
+    return request('/target-periods', {}, options)
+  },
+
+  createTargetPeriod(input: TargetPeriodInput, options?: ApiRequestOptions): Promise<SuccessResponse & { period: TargetPeriod }> {
+    return request('/target-periods', { method: 'POST', body: input }, options)
+  },
+
+  updateTargetPeriod(id: string, patch: TargetPeriodPatch, options?: ApiRequestOptions): Promise<SuccessResponse & { period: TargetPeriod }> {
+    return request(`/target-periods/${encodeURIComponent(id)}`, { method: 'PUT', body: patch }, options)
+  },
+
+  deleteTargetPeriod(id: string, options?: ApiRequestOptions): Promise<SuccessResponse & { deleted: string }> {
+    return request(`/target-periods/${encodeURIComponent(id)}`, { method: 'DELETE' }, options)
   },
 
   /** `day` pins "today" to the client's calendar day; the server's clock is UTC. */
