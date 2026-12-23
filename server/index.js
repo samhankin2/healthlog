@@ -35,6 +35,7 @@ import { registerSharingRoutes } from './routes/sharing.js'
 import { registerModelBenchRoutes } from './routes/modelBench.js'
 import { registerPlannerRoutes } from './routes/planner.js'
 import { registerLanewayRoutes } from './routes/laneway.js'
+import { registerXmasRoutes } from './routes/xmas.js'
 import { registerClientLogRoutes } from './routes/clientLog.js'
 import { registerOAuthRoutes } from './routes/oauth.js'
 import { registerMcpRoutes } from './routes/mcp.js'
@@ -73,6 +74,7 @@ export function buildRouter() {
   registerModelBenchRoutes(router)
   registerPlannerRoutes(router)
   registerLanewayRoutes(router)
+  registerXmasRoutes(router)
   registerClientLogRoutes(router)
   registerOAuthRoutes(router)
   registerMcpRoutes(router)

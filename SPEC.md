@@ -427,6 +427,7 @@ access token itself is a `sessions` row with `user_agent` `mcp:<client name>`
   - `POST /api/coros/connect`: 10 attempts / 15 min per user (each one opens
     a sign-in at COROS).
   - `POST /api/client-log`: 30 uploads / 15 min per IP.
+  - `POST /api/xmas`: 200 writes / 5 min per IP.
   - every `/api/*` request except health: 600 / 5 min per IP. Direct loopback
     calls without `X-Forwarded-For` are not counted.
   - `RATE_LIMIT=off` disables them (local experiments only).
@@ -1400,6 +1401,29 @@ Rules:
   inbox, so finds arrive three ways: the share sheet (the PWA's share target
   posts to `#/share`), a pasted link (unfurl), and the MCP connector's
   `laneway_add_idea` (Claude reading Gmail or a post with the user).
+
+### Christmas list
+```
+GET  /api/xmas?rev=   -> 200 { ok, rev, items } | { ok, rev, same:true } when rev is current
+POST /api/xmas { ops:[Op] } -> 200 { ok, rev, items }
+Op = { id, op:'set', task, fields:{ done?, deleted:true?, section?, title?, note?, time?, order? } }
+   | { id, op:'reset', mode:'ticks'|'all' }
+```
+Disposable: a cooking checklist two phones share, at `mealplan/public/xmas/`.
+**The only write endpoint that needs no sign-in**, so it is walled off from
+everything else:
+- It never touches SQLite: `server/routes/xmas.js` must not import `db.js`. Its
+  state is one file, `$DATA_DIR/xmas.json` (0600, replaced atomically), at a
+  fixed path that nothing in a request can influence.
+- Fields are whitelisted by name, type and length; anything else is dropped.
+  64 KB body, 50 ops per request, 200 tasks, 128 KB file. 200 writes / 5 min
+  per IP.
+- From 8 January 2027 (`XMAS_CLOSES`) it answers `410` and does nothing.
+
+The page holds the tasks; `items` maps a task id to what differs from them. An
+op's `id` is remembered (newest 200) so a resend after a lost reply is applied
+once. The page renders list text with `textContent` only: it shares its origin
+with the HealthLog and mealplan sign-ins.
 
 ### MCP connector
 ```
