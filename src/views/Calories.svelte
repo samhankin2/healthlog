@@ -14,6 +14,7 @@
   import IntakeCarousel, { type CarouselSlide } from '../lib/panels/IntakeCarousel.svelte'
   import { actions, app, navigate } from '../lib/state.svelte'
   import { addDays, daysApart, fmtNumber, fmtShort, fmtTime, fmtWithDay, fromDateInputValue, toDateInputValue, today } from '../lib/format'
+  import { onXmas, xmasNow } from '../lib/xmas.svelte'
   import { KCAL_PER_KG, ON_TARGET_TOLERANCE, summarize, trimLeadingEmpty, weekStartOf, weeklyRollups } from '../lib/intakeStats'
   import type { Intake, IntakeHistoryDay } from '../lib/types'
 
@@ -54,12 +55,14 @@
   function ownOr<T>(own: T | null | undefined, fallback: T | null): T | null {
     return own === undefined ? fallback : own
   }
+  /** A Christmas-mode day: shown without targets, because it is not scored. */
+  let dayOff = $derived(onXmas(selectedDay))
   let target = $derived(
-    isToday
+    dayOff ? null : isToday
       ? (intake?.kcalTarget ?? profile?.kcalTarget ?? null)
       : ownOr(selectedRow?.kcalTarget, profile?.kcalTarget ?? null),
   )
-  let dayMacroTargets = $derived({
+  let dayMacroTargets = $derived(dayOff ? { proteinG: null, carbG: null, fatG: null } : {
     proteinG: isToday ? ownOr(intake?.proteinTargetG, profile?.proteinG ?? null) : ownOr(selectedRow?.proteinTargetG, profile?.proteinG ?? null),
     carbG: isToday ? ownOr(intake?.carbTargetG, profile?.carbG ?? null) : ownOr(selectedRow?.carbTargetG, profile?.carbG ?? null),
     fatG: isToday ? ownOr(intake?.fatTargetG, profile?.fatG ?? null) : ownOr(selectedRow?.fatTargetG, profile?.fatG ?? null),
@@ -76,7 +79,7 @@
   let dayMeals = $derived(app.meals.filter((meal) => meal.day === selectedDay).sort((a, b) => a.eatenAt.localeCompare(b.eatenAt)))
   /** Today comes from the server's intake; a past day is the sum of its meals. */
   let shown = $derived.by(() => {
-    if (isToday && intake) return { kcal: intake.kcal, proteinG: intake.proteinG, carbG: intake.carbG, fatG: intake.fatG }
+    if (isToday && intake && !dayOff) return { kcal: intake.kcal, proteinG: intake.proteinG, carbG: intake.carbG, fatG: intake.fatG }
     return dayMeals.reduce(
       (sum, meal) => ({ kcal: sum.kcal + meal.kcal, proteinG: sum.proteinG + meal.proteinG, carbG: sum.carbG + meal.carbsG, fatG: sum.fatG + meal.fatG }),
       { kcal: 0, proteinG: 0, carbG: 0, fatG: 0 },
@@ -216,7 +219,7 @@
       <h1 class="view-title">Calories</h1>
       <p class="view-subtitle">Today in detail, and how your intake adds up over time.</p>
     </div>
-    <button class="button button--primary" type="button" onclick={() => navigate('chat')}><Icon name="chat" size={19} /> Log food</button>
+    {#if !xmasNow()}<button class="button button--primary" type="button" onclick={() => navigate('chat')}><Icon name="chat" size={19} /> Log food</button>{/if}
   </header>
 
   {#if error && !intake}
@@ -257,10 +260,14 @@
               <Icon name="alert" size={15} /> <strong>{fmtNumber(Math.abs(remaining), 0)} kcal</strong> over target · {todayPct}%
             {/if}
           </p>
+        {:else if dayOff}
+          <p class="summary-note">Christmas mode: this day isn’t counted.</p>
         {:else}
           <p class="summary-note">Set a daily calorie target in Settings to track what remains.</p>
         {/if}
-        {#if isToday && activePeriod}
+        {#if dayOff}
+          <!-- No target applies. -->
+        {:else if isToday && activePeriod}
           <p class="summary-note period-note"><Icon name="calendar" size={15} /> {activePeriod.note ? `${activePeriod.note}: ` : ''}{fmtNumber(activePeriod.kcalTarget, 0)} kcal {activePeriod.endDate ? `until ${fmtShort(activePeriod.endDate)}` : 'from ' + fmtShort(activePeriod.startDate)}</p>
         {:else if isToday && nextPeriod}
           <p class="summary-note period-note"><Icon name="calendar" size={15} /> {fmtNumber(nextPeriod.kcalTarget, 0)} kcal from {fmtShort(nextPeriod.startDate)}{nextPeriod.endDate ? ` to ${fmtShort(nextPeriod.endDate)}` : ''}</p>
@@ -289,7 +296,7 @@
           </ul>
         {:else}
           <MacroBar protein={shown.proteinG} carbs={shown.carbG} fat={shown.fatG} />
-          <p class="card-note">Add macro targets in Settings to track each one against a goal.</p>
+          {#if !dayOff}<p class="card-note">Add macro targets in Settings to track each one against a goal.</p>{/if}
         {/if}
       </div>
     </section>
@@ -301,7 +308,7 @@
       </div>
       <div class="metric-card-content">
         {#if dayMeals.length === 0}
-          <p class="quiet-empty">{dayLoading ? 'Loading…' : isToday ? 'Nothing logged yet today. Describe a meal in Chat and save it to see it here.' : 'Nothing was logged this day.'}</p>
+          <p class="quiet-empty">{dayLoading ? 'Loading…' : dayOff ? 'Nothing logged, and nothing to log.' : isToday ? 'Nothing logged yet today. Describe a meal in Chat and save it to see it here.' : 'Nothing was logged this day.'}</p>
         {:else}
           <ul class="today-meal-list">
             {#each dayMeals as meal (meal.id)}
@@ -373,7 +380,7 @@
             unit={`of ${summary.windowDays}`}
             sublabel={`${Math.round((summary.loggedDays / Math.max(1, summary.windowDays)) * 100)}% coverage`}
           />
-          {#if target !== null}
+          {#if todayTarget !== null}
             <StatTile label="On target" value={summary.onTargetDays} unit={summary.onTargetDays === 1 ? 'day' : 'days'} sublabel={`Within ±${ON_TARGET_TOLERANCE * 100}% · ${summary.overDays} over · ${summary.underDays} under`} />
           {/if}
           {#if summary.netBalanceKcal !== null}
@@ -421,7 +428,7 @@
                 <tr>
                   <th scope="col">Week of</th>
                   <th scope="col" class="num">Avg kcal</th>
-                  {#if target !== null}<th scope="col" class="num">vs target</th>{/if}
+                  {#if todayTarget !== null}<th scope="col" class="num">vs target</th>{/if}
                   <th scope="col" class="num wide-only">Protein</th>
                   <th scope="col" class="num">Days</th>
                 </tr>
@@ -431,9 +438,9 @@
                   <tr>
                     <th scope="row">{fmtShort(week.weekStart)}{week.weekStart === thisWeek ? ' · this week' : ''}</th>
                     <td class="num">{week.avgKcal === null ? '—' : fmtNumber(week.avgKcal, 0)}</td>
-                    {#if target !== null}<td class="num" data-tone={week.avgVsTarget !== null && week.avgVsTarget > 0 ? 'over' : 'under'}>{week.avgVsTarget === null ? '—' : signedKcal(week.avgVsTarget)}</td>{/if}
+                    {#if todayTarget !== null}<td class="num" data-tone={week.avgVsTarget !== null && week.avgVsTarget > 0 ? 'over' : 'under'}>{week.avgVsTarget === null ? '—' : signedKcal(week.avgVsTarget)}</td>{/if}
                     <td class="num wide-only">{week.avgProteinG === null ? '—' : `${fmtNumber(week.avgProteinG, 0)} g`}</td>
-                    <td class="num">{week.loggedDays}/7</td>
+                    <td class="num">{week.loggedDays}/{week.countedDays}</td>
                   </tr>
                 {/each}
               </tbody>

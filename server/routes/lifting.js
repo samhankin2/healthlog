@@ -8,6 +8,7 @@ import { isISODate } from '../lib/metrics.js'
 import {
   EQUIPMENT, MUSCLES, SET_KINDS, ensureDefaultRoutine, ensureStarterLibrary, exercisePayload, loadWorkouts, routinePayload,
 } from '../lib/lifting.js'
+import { assertCanLog } from '../lib/xmasMode.js'
 
 const MAX_SETS = 400
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/
@@ -175,6 +176,7 @@ export function registerLiftingRoutes(router) {
     const db = getDb()
     const owner = db.prepare('SELECT user_id FROM workouts WHERE id = ?').get(id)
     if (owner && owner.user_id !== user.id) throw new HttpError(404, 'Workout not found')
+    assertCanLog(db, user.id, day)
 
     const exerciseIds = new Set(db.prepare('SELECT id FROM exercises WHERE user_id = ?').all(user.id).map((r) => r.id))
     const seen = new Set()

@@ -9,6 +9,7 @@
   import { fmtClock, fmtSleep } from '../lib/activity'
   import { addDays, fmtNumber, fmtShort, fmtWithDay, fromDateInputValue, toDateInputValue, today } from '../lib/format'
   import { showToast } from '../lib/toast.svelte'
+  import { counted } from '../lib/xmas.svelte'
   import type { Activity, DailyActivity, GarminStatus } from '../lib/types'
 
   const PAGE = 30
@@ -39,7 +40,7 @@
   const avgSteps = $derived.by(() => {
     const end = isToday ? yesterday : addDays(selectedDay, -1)
     const start = addDays(end, -6)
-    const steps = daily.filter((d) => d.day >= start && d.day <= end && d.steps !== null).map((d) => d.steps as number)
+    const steps = counted(daily).filter((d) => d.day >= start && d.day <= end && d.steps !== null).map((d) => d.steps as number)
     return steps.length ? steps.reduce((a, b) => a + b, 0) / steps.length : null
   })
   const dayHeading = $derived(

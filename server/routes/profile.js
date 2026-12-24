@@ -45,6 +45,12 @@ function readFields(body) {
     }),
   )
 
+  const xmasMode = alias(body, 'xmasMode', 'xmas_mode')
+  if (xmasMode !== undefined) {
+    if (typeof xmasMode !== 'boolean') throw new HttpError(400, 'xmasMode must be true or false')
+    out.xmas_mode = xmasMode ? 1 : 0
+  }
+
   const sex = alias(body, 'sex')
   if (sex !== undefined) {
     if (sex === null || sex === '') out.sex = null

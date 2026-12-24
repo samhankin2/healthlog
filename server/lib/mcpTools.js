@@ -140,7 +140,7 @@ export const TOOLS = [
   {
     name: 'get_profile',
     title: 'Get profile and targets',
-    description: 'Height, start and goal weight, daily kcal target and macro targets (grams).',
+    description: 'Height, start and goal weight, daily kcal target, macro targets (grams), and whether Christmas mode is on (xmas).',
     inputSchema: obj({}),
     annotations: READ,
     run: (a, call) => call('GET', '/api/profile'),
@@ -161,6 +161,7 @@ export const TOOLS = [
       age: I('Age'),
       sex: S('Sex', { enum: ['male', 'female', 'other'] }),
       activityLevel: S('Activity level', { enum: ['sedentary', 'light', 'moderate', 'active', 'very_active'] }),
+      xmasMode: B('Christmas mode: 24-27 December take no logging and count for nothing. Only change it when the user asks'),
     }),
     annotations: WRITE,
     run: (a, call) => call('PUT', '/api/profile', { body: a }),

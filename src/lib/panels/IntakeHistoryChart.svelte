@@ -156,6 +156,7 @@
               afterBody(items) {
                 const row = days[items[0]?.dataIndex ?? -1]
                 if (!row) return ''
+                if (row.xmas) return 'Christmas mode: not counted'
                 if (row.kcal === 0) return 'Nothing logged'
                 const lines = spec.metric === 'kcal'
                   ? [`Protein ${fmtNumber(row.proteinG, 0)} g · Carbs ${fmtNumber(row.carbsG, 0)} g · Fat ${fmtNumber(row.fatG, 0)} g`]

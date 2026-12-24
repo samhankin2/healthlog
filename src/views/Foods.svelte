@@ -9,6 +9,7 @@
   import { fmtMacro, fmtNumber, fmtRelative, today } from '../lib/format'
   import { groupEatenFoods, toFoodInput, type EatenFood } from '../lib/eatenFoods'
   import { showToast } from '../lib/toast.svelte'
+  import { xmasNow } from '../lib/xmas.svelte'
   import type { Food, FoodInput, Meal } from '../lib/types'
 
   let addOpen = $state(false)
@@ -136,7 +137,7 @@
   <header class="view-header foods-header">
     <div><h1 class="view-title">Foods</h1><p class="view-subtitle">Your reusable food library and meal imports.</p></div>
     <div class="header-actions">
-      <button class="button button--secondary" type="button" onclick={() => { csvOpen = true }}><Icon name="upload" size={18} /> Import CSV</button>
+      {#if !xmasNow()}<button class="button button--secondary" type="button" onclick={() => { csvOpen = true }}><Icon name="upload" size={18} /> Import CSV</button>{/if}
       <button class="button button--primary" type="button" onclick={() => { addOpen = true }}><Icon name="plus" size={19} /> Add food</button>
     </div>
   </header>
@@ -153,7 +154,7 @@
           <p class="empty-state-message">Save a food you eat often, or bring in a CSV to create meals in bulk.</p>
           <div class="empty-actions">
             <button class="button button--primary" type="button" onclick={() => { addOpen = true }}>Add your first food</button>
-            <button class="button button--secondary" type="button" onclick={() => { csvOpen = true }}>Import CSV</button>
+            {#if !xmasNow()}<button class="button button--secondary" type="button" onclick={() => { csvOpen = true }}>Import CSV</button>{/if}
           </div>
         </div>
       {:else}
@@ -169,13 +170,13 @@
                 <div><dt>Carbs</dt><dd>{fmtMacro(food.carbsG)}</dd></div>
                 <div><dt>Fat</dt><dd>{fmtMacro(food.fatG)}</dd></div>
               </dl>
-              <button
+              {#if !xmasNow()}<button
                 class="button button--primary compact-button log-food"
                 type="button"
                 aria-label={`Log ${food.name} for today`}
                 disabled={loggingId !== null}
                 onclick={() => logFood(food)}
-              >{#if loggingId === food.id}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="plus" size={17} />{/if} Log for today</button>
+              >{#if loggingId === food.id}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="plus" size={17} />{/if} Log for today</button>{/if}
               <button class="icon-button delete-food" type="button" aria-label={`Delete saved food ${food.name}`} onclick={() => { deletingFood = food }}><Icon name="trash" size={18} /></button>
             </li>
           {/each}
@@ -233,6 +234,7 @@
       </section>
     </section>
 
+    {#if !xmasNow()}
     <aside class="import-sidebar" aria-label="Import options">
       <section class="metric-card">
         <div class="metric-card-header"><div class="metric-card-heading"><span class="metric-card-icon"><Icon name="upload" size={20} /></span><h2 class="metric-card-title">Import meals</h2></div></div>
@@ -250,6 +252,7 @@
         </div>
       </section>
     </aside>
+    {/if}
   </div>
 </div>
 

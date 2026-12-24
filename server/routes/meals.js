@@ -5,6 +5,7 @@ import { readJsonBody, sendJson, HttpError } from '../lib/http.js'
 import { alias, asObject, clampInt, optionalNumber, optionalString, requireString } from '../lib/validate.js'
 import { isISODate, today } from '../lib/metrics.js'
 import { findMeal, insertMeal, listMeals, replaceItems, totalsFromItems, normaliseItems } from '../lib/meals.js'
+import { assertCanLog } from '../lib/xmasMode.js'
 
 const SOURCES = ['ai', 'manual', 'import', 'saved_food', 'cronometer', 'shared']
 
@@ -81,6 +82,7 @@ export function registerMealRoutes(router) {
     const db = getDb()
 
     const day = resolveDay(body)
+    assertCanLog(db, user.id, day)
     const eatenAtRaw = alias(body, 'eatenAt', 'eaten_at')
     const eatenAt =
       typeof eatenAtRaw === 'string' && eatenAtRaw.trim() ? eatenAtRaw.trim() : `${day}T12:00:00.000Z`
@@ -125,6 +127,7 @@ export function registerMealRoutes(router) {
     const body = asObject(await readJsonBody(req))
     const input = readMealInput(body, { existing })
     const day = resolveDay(body, existing.day)
+    assertCanLog(db, user.id, day)
     const eatenAtRaw = alias(body, 'eatenAt', 'eaten_at')
     const eatenAt =
       typeof eatenAtRaw === 'string' && eatenAtRaw.trim() ? eatenAtRaw.trim() : existing.eaten_at

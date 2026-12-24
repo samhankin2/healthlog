@@ -6,6 +6,7 @@ import { readJsonBody, sendJson, HttpError } from '../lib/http.js'
 import { alias, asObject, optionalNumber, optionalString } from '../lib/validate.js'
 import { isISODate } from '../lib/metrics.js'
 import { weightPayload } from '../lib/shape.js'
+import { assertCanLog } from '../lib/xmasMode.js'
 
 function readDate(value, field = 'date') {
   if (typeof value !== 'string' || !isISODate(value.trim())) {
@@ -57,6 +58,7 @@ export function registerWeightRoutes(router) {
     const note = optionalString(alias(body, 'note'), 'note', { max: 500 }) ?? null
 
     const db = getDb()
+    assertCanLog(db, user.id, date)
     const existing = db.prepare('SELECT id FROM weight_entries WHERE user_id = ? AND date = ?').get(user.id, date)
     const id = existing?.id ?? randomUUID()
 
@@ -84,6 +86,7 @@ export function registerWeightRoutes(router) {
     const values = []
 
     const date = alias(body, 'date')
+    assertCanLog(db, user.id, date === undefined ? existing.date : readDate(date))
     if (date !== undefined) {
       const nextDate = readDate(date)
       const clash = db

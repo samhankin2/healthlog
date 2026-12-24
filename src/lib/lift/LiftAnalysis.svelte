@@ -18,6 +18,7 @@
     VERDICT_LABEL, composition, consistency, factorReport, liftTrend, muscleHeat, orderReport, recordEvents, restReport, routineUse, sessionForms, strengthIndex,
   } from '../liftAnalysis'
   import { lift } from '../lifting.svelte'
+  import { counted, onXmas } from '../xmas.svelte'
   import type { Exercise, InsightsPayload } from '../types'
 
   interface Props { stats: Map<string, ExerciseStats>; exMap: Map<string, Exercise>; bw: BodyweightAt }
@@ -39,22 +40,24 @@
     }
   })
 
-  const weights = $derived(app.weights.map((w) => ({ day: w.date, weightKg: w.weightKg })))
+  /** Sessions and weigh-ins that count (Christmas-mode days do not). */
+  const workouts = $derived(counted(lift.workouts))
+  const weights = $derived(counted(app.weights).map((w) => ({ day: w.date, weightKg: w.weightKg })))
   const trends = $derived(all.map((s) => liftTrend(s, bw, todayDay)).filter((t): t is NonNullable<typeof t> => t !== null).sort((a, b) => b.sessions - a.sessions))
   const index = $derived(strengthIndex(all, todayDay))
-  const forms = $derived(sessionForms(all, lift.workouts))
-  const factors = $derived(factorReport(forms, lift.workouts, insights, weights))
-  const rest = $derived(restReport(lift.workouts, exMap))
+  const forms = $derived(sessionForms(all, workouts))
+  const factors = $derived(factorReport(forms, workouts, insights, weights))
+  const rest = $derived(restReport(workouts, exMap))
   const order = $derived(orderReport(all))
-  const cons = $derived(consistency(lift.workouts, todayDay, 26, exMap))
-  const routines = $derived(routineUse(lift.routines, lift.workouts))
-  const comp = $derived(composition(lift.workouts, exMap, shiftDay(todayDay, -27), todayDay))
-  const heat = $derived(muscleHeat(lift.workouts, exMap, todayDay))
+  const cons = $derived(consistency(workouts, todayDay, 26, exMap, onXmas))
+  const routines = $derived(routineUse(lift.routines, workouts))
+  const comp = $derived(composition(workouts, exMap, shiftDay(todayDay, -27), todayDay))
+  const heat = $derived(muscleHeat(workouts, exMap, todayDay))
   const records = $derived(recordEvents(all))
   const prs30 = $derived(records.filter((r) => r.day > shiftDay(todayDay, -30)).length)
   // Average over the last 4 weeks, or over fewer if the log is younger than that.
   const setsWeeks = $derived.by(() => {
-    const first = firstLiftDay(lift.workouts)
+    const first = firstLiftDay(workouts)
     if (first === null) return 4
     return Math.max(1, Math.min(4, heat.weeks.slice(-4).filter((wk) => shiftDay(wk, 6) >= first).length))
   })

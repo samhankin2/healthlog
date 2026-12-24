@@ -562,18 +562,20 @@ export interface Consistency {
   calendar: { day: string; value: number; detail: string }[]
 }
 
-export function consistency(workouts: Workout[], today: string, weeksBack = 26, exMap: Map<string, Exercise> = new Map()): Consistency {
+/** A week without sessions that has `closed` days in it (Christmas mode) is left out rather than held against you. */
+export function consistency(workouts: Workout[], today: string, weeksBack = 26, exMap: Map<string, Exercise> = new Map(), closed: (day: string) => boolean = () => false): Consistency {
   const done = workouts.filter((w) => w.sets.some(isHard))
   const startWk = shiftDay(weekStart(today), -7 * (weeksBack - 1))
   const weeks: Consistency['weeks'] = []
   for (let wk = startWk; wk <= today; wk = shiftDay(wk, 7)) weeks.push({ week: wk, sessions: done.filter((w) => w.day >= wk && w.day <= shiftDay(wk, 6)).length })
   const firstDay = done.map((w) => w.day).sort()[0] ?? today
-  const relevant = weeks.filter((w) => shiftDay(w.week, 6) >= firstDay)
+  const excused = (w: { week: string; sessions: number }): boolean => w.sessions === 0 && [0, 1, 2, 3, 4, 5, 6].some((i) => closed(shiftDay(w.week, i)))
+  const relevant = weeks.filter((w) => shiftDay(w.week, 6) >= firstDay && !excused(w))
   const last8 = relevant.slice(-8)
   let streak = 0
   for (let i = weeks.length - 1; i >= 0; i--) {
     if (weeks[i].sessions > 0) streak++
-    else if (i === weeks.length - 1) continue // this week may not have started yet
+    else if (i === weeks.length - 1 || excused(weeks[i])) continue // this week may not have started yet
     else break
   }
   const perDay = new Map<string, { sets: number; names: string[] }>()

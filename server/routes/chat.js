@@ -18,6 +18,7 @@ import { findMeal, insertMeal } from '../lib/meals.js'
 import { chatByUser } from '../lib/ratelimit.js'
 import { recordPrimaryRuns, startBench } from '../lib/modelBench.js'
 import { loadTargetPeriods, targetsForDay } from '../lib/targets.js'
+import { assertCanLog } from '../lib/xmasMode.js'
 
 /** In-memory idempotency cache: `${userId}|${key}` → {at, body}. */
 const replyCache = new Map()
@@ -134,6 +135,7 @@ export function registerChatRoutes(router) {
       throw new HttpError(400, 'day must be a calendar date (YYYY-MM-DD)')
     }
     const day = dayRaw ? String(dayRaw) : today()
+    assertCanLog(db, user.id, day)
     const save = body.save !== false
 
     // Correcting an earlier estimate ("you've underestimated the rice"): the

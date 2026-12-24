@@ -8,6 +8,7 @@
   import CorosCard from '../lib/components/CorosCard.svelte'
   import PartnerCard from '../lib/components/PartnerCard.svelte'
   import TargetPeriodsCard from '../lib/components/TargetPeriodsCard.svelte'
+  import XmasCard from '../lib/components/XmasCard.svelte'
   import { actions, app, navigate } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { logout } from '../lib/auth'
@@ -171,6 +172,8 @@
 
 <div class="view view--settings">
   <header class="view-header"><h1 class="view-title">Settings</h1><p class="view-subtitle">Tune your targets and keep a copy of your data.</p></header>
+
+  <XmasCard />
 
   <form class="settings-form" onsubmit={saveProfile}>
     <section class="metric-card settings-card" aria-labelledby="profile-title">

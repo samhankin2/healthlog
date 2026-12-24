@@ -32,6 +32,10 @@ Cloud VM, SQLite on disk, Caddy for TLS.
 - Save the meal, edit it, or ask again. Day totals and targets on the dashboard,
   a 7-day intake bar chart, saved foods, and CSV import with column mapping.
 
+**Christmas mode** (Settings)
+- 24–27 December take no logging, and nothing on those days counts: averages,
+  streaks, targets, the maintenance estimate and Insights all step over them.
+
 **Lifting** (`#/lifting`, in the phone's bottom bar)
 - Log sets in the gym one-handed: big −/+ steppers, one "Log set" button already
   filled in for the next set, warm-up / drop / failure and RPE, a rest timer that

@@ -19,14 +19,16 @@ import {
 } from '../lib/metrics.js'
 import { profilePayload } from '../lib/shape.js'
 import { loadTargetPeriods, periodForDay, targetsForDay } from '../lib/targets.js'
+import { xmasDays } from '../lib/xmasMode.js'
 import { activityPayload, dailyActivityPayload, garminStatus } from '../lib/garmin.js'
 
+const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length
 const r0 = (n) => (n === null || n === undefined ? null : Math.round(Number(n)))
 const r1 = (n) => (n === null || n === undefined ? null : Math.round(Number(n) * 10) / 10)
 const r2 = (n) => (n === null || n === undefined ? null : Math.round(Number(n) * 100) / 100)
 
-/** Meals grouped by day for a date range → array of raw sums. */
-function intakeByDay(db, userId, from, to) {
+/** Meals grouped by day for a date range, minus the `closed` days → array of raw sums. */
+function intakeByDay(db, userId, from, to, closed) {
   return db
     .prepare(
       `SELECT day,
@@ -40,6 +42,7 @@ function intakeByDay(db, userId, from, to) {
         ORDER BY day ASC`,
     )
     .all(userId, from, to)
+    .filter((row) => !closed(row.day))
 }
 
 export function registerDashboardRoutes(router) {
@@ -56,6 +59,9 @@ export function registerDashboardRoutes(router) {
     const day = dayParam || today()
     const days = clampDays(query.get('days') ?? profile?.chartWindowDays ?? 90, 90)
 
+    // Christmas mode: days that count for nothing here (SPEC §6 "Christmas mode").
+    const closed = xmasDays(db, user.id)
+
     // Dated targets: each day is measured against the target it had (SPEC §6 "Target periods").
     const periods = loadTargetPeriods(db, user.id)
     const todayTargets = targetsForDay(periods, profile, day)
@@ -66,6 +72,7 @@ export function registerDashboardRoutes(router) {
       .prepare('SELECT id, date, weight_kg FROM weight_entries WHERE user_id = ? ORDER BY date ASC')
       .all(user.id)
       .map((row) => ({ id: row.id, date: row.date, weightKg: Number(row.weight_kg) }))
+      .filter((entry) => !closed(entry.date))
 
     const phases = db
       .prepare('SELECT * FROM phases WHERE user_id = ? ORDER BY start_date ASC')
@@ -76,15 +83,16 @@ export function registerDashboardRoutes(router) {
       entries,
       { heightCm: profile?.heightCm ?? null, startWeightKg: profile?.startWeightKg ?? null, goalWeightKg: profile?.goalWeightKg ?? null },
       day,
+      closed,
     )
 
-    const mealsToday = db
+    const mealsToday = closed(day) ? [] : db
       .prepare('SELECT kcal, protein_g, carbs_g, fat_g FROM meals WHERE user_id = ? AND day = ?')
       .all(user.id, day)
       .map((m) => ({ kcal: m.kcal, proteinG: m.protein_g, carbsG: m.carbs_g, fatG: m.fat_g }))
     const intakeBlock = sumIntake(mealsToday)
 
-    const historyRows = intakeByDay(db, user.id, addDaysLocal(day, -(days - 1)), day)
+    const historyRows = intakeByDay(db, user.id, addDaysLocal(day, -(days - 1)), day, closed)
     const historyByDay = new Map(historyRows.map((row) => [row.day, row]))
     const intakeHistory = []
     for (let i = 0; i < days; i++) {
@@ -102,15 +110,17 @@ export function registerDashboardRoutes(router) {
         carbTargetG: t.carbG,
         fatTargetG: t.fatG,
         targetPeriodId: t.periodId,
+        ...(closed(d) ? { xmas: true } : {}),
       })
     }
 
     // Adaptive TDEE always looks at its own fixed window, whatever the chart range.
-    const tdeeRows = intakeByDay(db, user.id, addDaysLocal(day, -ADAPTIVE_TDEE_RULES.windowDays), addDaysLocal(day, -1))
+    const tdeeRows = intakeByDay(db, user.id, addDaysLocal(day, -ADAPTIVE_TDEE_RULES.windowDays), addDaysLocal(day, -1), closed)
     const adaptive = computeAdaptiveTdee(
       tdeeRows.map((row) => ({ day: row.day, kcal: Number(row.kcal) })),
       entries,
       day,
+      { closed },
     )
     const formulaKcal = mifflinStJeor({
       heightCm: profile?.heightCm,
@@ -122,15 +132,15 @@ export function registerDashboardRoutes(router) {
 
     // Garmin: the watch's own burn estimate over the same TDEE window, plus the
     // latest day's numbers and the most recent activities.
-    const watch = db
-      .prepare('SELECT AVG(total_kcal) AS kcal, COUNT(total_kcal) AS n FROM daily_activity WHERE user_id = ? AND day >= ? AND day <= ? AND total_kcal > 0')
-      .get(user.id, adaptive.windowStart, adaptive.windowEnd)
+    const watchDays = db
+      .prepare('SELECT day, steps, total_kcal FROM daily_activity WHERE user_id = ? AND day >= ? AND day <= ?')
+      .all(user.id, adaptive.windowStart, day)
+      .filter((row) => !closed(row.day))
+    const watchKcal = watchDays.filter((row) => row.day <= adaptive.windowEnd && row.total_kcal > 0).map((row) => row.total_kcal)
+    const weekSteps = watchDays.filter((row) => row.day >= addDaysLocal(day, -6) && row.steps !== null).map((row) => row.steps)
     const latestDaily = db
       .prepare('SELECT * FROM daily_activity WHERE user_id = ? AND day <= ? ORDER BY day DESC LIMIT 1')
       .get(user.id, day)
-    const avgSteps = db
-      .prepare('SELECT AVG(steps) AS steps FROM daily_activity WHERE user_id = ? AND day >= ? AND day <= ? AND steps IS NOT NULL')
-      .get(user.id, addDaysLocal(day, -6), day)
     const recentActivities = db
       .prepare('SELECT * FROM activities WHERE user_id = ? ORDER BY start_local DESC LIMIT 3')
       .all(user.id)
@@ -182,15 +192,15 @@ export function registerDashboardRoutes(router) {
         ...adaptive,
         formulaKcal,
         kcalTarget: todayTargets.kcalTarget,
-        watchKcal: watch && Number(watch.n) >= 7 ? r0(watch.kcal) : null,
-        watchDays: watch ? Number(watch.n) : 0,
+        watchKcal: watchKcal.length >= 7 ? r0(mean(watchKcal)) : null,
+        watchDays: watchKcal.length,
       },
 
       /* Garmin watch data (null fields until a sync has run) */
       activity: {
         garmin: garminStatus(db, user.id),
         latest: latestDaily ? dailyActivityPayload(latestDaily) : null,
-        avgSteps7d: avgSteps?.steps == null ? null : r0(avgSteps.steps),
+        avgSteps7d: weekSteps.length ? r0(mean(weekSteps)) : null,
         recent: recentActivities,
       },
     }

@@ -148,6 +148,7 @@ CREATE TABLE profile (
   carb_g          INTEGER,
   fat_g           INTEGER,
   chart_window_days INTEGER NOT NULL DEFAULT 90,
+  xmas_mode       INTEGER NOT NULL DEFAULT 0,    -- 1 = Christmas mode (§6)
   updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -488,8 +489,9 @@ GET  /api/auth/me                                         -> 200 { ok:true, user
 ### Profile
 ```
 GET /api/profile -> 200 { ok:true, profile:{ heightCm, startWeightKg, goalWeightKg, sex, age,
-                          activityLevel, kcalTarget, proteinG, carbG, fatG, chartWindowDays } }
-PUT /api/profile { ...partial profile fields... } -> 200 { ok:true, profile:{...} }
+                          activityLevel, kcalTarget, proteinG, carbG, fatG, chartWindowDays,
+                          xmas:{ on, from, to } } }
+PUT /api/profile { ...partial profile fields..., xmasMode?:boolean } -> 200 { ok:true, profile:{...} }
 ```
 PUT also recomputes `kcalTarget` from the profile when `kcalTarget` is not
 explicitly supplied and the user has height/weight/age/sex/activity set
@@ -1401,6 +1403,31 @@ Rules:
   inbox, so finds arrive three ways: the share sheet (the PWA's share target
   posts to `#/share`), a pasted link (unfurl), and the MCP connector's
   `laneway_add_idea` (Claude reading Gmail or a post with the user).
+
+### Christmas mode
+A switch per account (`profile.xmas_mode`, off by default; Settings, or
+`PUT /api/profile { xmasMode }`). While it is on, 24–27 December 2026 take no
+logging and count for nothing. The dates live only in
+`server/lib/xmasMode.js`; the app reads them from `profile.xmas`.
+Unrelated to the Christmas list below.
+
+- **No logging.** Creating or editing a meal, weigh-in or workout on one of the
+  days, moving one onto them, accepting a shared meal for them, and
+  `POST /api/chat` for them answer `409` with the reason. Imports skip their
+  rows; a Cronometer sync neither adds nor removes anything on them. Deleting
+  still works. In the app, every logging button is hidden while today is one of
+  the days, and comes back by itself afterwards.
+- **No stats.** Meals, weigh-ins, workouts and watch data on the days are left
+  out of the dashboard, the maintenance estimate, Insights, the weight trend and
+  the lifting analysis. The days are not missed days either: streaks step over
+  them, and adherence, coverage and `adaptiveTdee.windowDays` do not include them.
+  `intakeHistory` keeps their rows, zeroed, with `xmas:true`.
+- **Maintenance.** The weight change across the break is left out too, since the
+  food behind it was never logged: the slope is fitted within the stretches
+  before and after, and pooled.
+- **Nothing is deleted.** Watch syncs still store the days, and entries already
+  there stay listed. Leave the switch on after the 27th to keep the days out;
+  switching it off counts them again.
 
 ### Christmas list
 ```

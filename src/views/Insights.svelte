@@ -16,6 +16,7 @@
   import { today } from '../lib/format'
   import { app, navigate } from '../lib/state.svelte'
   import { lift, loadLifting } from '../lib/lifting.svelte'
+  import { counted } from '../lib/xmas.svelte'
   import { MUSCLE_LABEL, STATUS_LABEL, VOLUME_BAND, bodyweightLookup, fmtTonnage, mergeLifting, strengthInsight } from '../lib/lifting'
   import { activityTypeLabel } from '../lib/activity'
   import { fmtDayLong, fmtDayShort } from '../lib/viz/scale'
@@ -30,7 +31,7 @@
 
   let raw = $state<InsightsPayload | null>(null)
   // Logged lifting sessions join the watch's activities (SPEC §6 "Lifting").
-  const liftingData = $derived(lift.loaded ? { exercises: lift.exercises, workouts: lift.workouts } : null)
+  const liftingData = $derived(lift.loaded ? { exercises: lift.exercises, workouts: counted(lift.workouts) } : null)
   const data = $derived(raw ? mergeLifting(raw, liftingData) : null)
   let loading = $state(true)
   let loadError = $state('')
@@ -240,7 +241,7 @@
     return { a: pos(f.a!.value), b: pos(f.b!.value) }
   }
   /* ---- strength, from the lifting log ---- */
-  const bwAt = $derived(bodyweightLookup(app.weights.map((w) => ({ day: w.date, weightKg: w.weightKg }))))
+  const bwAt = $derived(bodyweightLookup(counted(app.weights).map((w) => ({ day: w.date, weightKg: w.weightKg }))))
   const strength = $derived(liftingData ? strengthInsight(liftingData, from, todayDay, bwAt) : null)
   const strengthMax = $derived(Math.max(20, ...(strength?.muscles.map((m) => m.sets) ?? [0])))
   const recentActs = $derived(ins ? [...ins.training.activities].reverse().slice(0, 6) : [])

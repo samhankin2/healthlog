@@ -11,6 +11,7 @@
   import { today } from '../lib/format'
   import { navigate } from '../lib/state.svelte'
   import { lift, loadLifting } from '../lib/lifting.svelte'
+  import { counted } from '../lib/xmas.svelte'
   import { mergeLifting } from '../lib/lifting'
   import { activityTypeLabel } from '../lib/activity'
   import { fmtDayLong, fmtDayShort } from '../lib/viz/scale'
@@ -24,7 +25,7 @@
 
   let raw = $state<InsightsPayload | null>(null)
   // Logged lifting sessions join the watch's activities (SPEC §6 "Lifting").
-  const liftingData = $derived(lift.loaded ? { exercises: lift.exercises, workouts: lift.workouts } : null)
+  const liftingData = $derived(lift.loaded ? { exercises: lift.exercises, workouts: counted(lift.workouts) } : null)
   const data = $derived(raw ? mergeLifting(raw, liftingData) : null)
   let loading = $state(true)
   let loadError = $state('')

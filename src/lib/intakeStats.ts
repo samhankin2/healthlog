@@ -6,6 +6,8 @@
  * Conventions:
  * - A day is "logged" when it has any calories. Zero-filled gaps are not
  *   counted as 0-kcal days — that would drag every average down.
+ * - A Christmas-mode day (`xmas`) is not a day at all here: not missed, not a
+ *   break in a streak.
  * - Today is still in progress, so the summary statistics take only the
  *   completed days. The chart still shows today.
  * - Each day is measured against its own target (`kcalTarget` on the row,
@@ -51,6 +53,8 @@ export interface WeekRollup {
   /** Monday of the week. */
   weekStart: DayString
   loggedDays: number
+  /** Days that count: 7, less any Christmas-mode days. */
+  countedDays: number
   avgKcal: number | null
   avgProteinG: number | null
   totalKcal: number
@@ -81,9 +85,9 @@ export function trimLeadingEmpty(days: IntakeHistoryDay[]): IntakeHistoryDay[] {
   return first === -1 ? [] : days.slice(first)
 }
 
-/** The completed days of a series: everything before `todayDay`. */
+/** The completed days of a series: everything before `todayDay` that counts. */
 export function completedDays(days: IntakeHistoryDay[], todayDay: DayString): IntakeHistoryDay[] {
-  return days.filter((day) => day.day < todayDay)
+  return days.filter((day) => day.day < todayDay && !day.xmas)
 }
 
 /** The per-day series the history charts can plot. */
@@ -123,7 +127,8 @@ export function rollingAverage(days: IntakeHistoryDay[], window = 7, metric: Int
   })
 }
 
-function streaks(days: IntakeHistoryDay[], todayDay: DayString): { current: number; longest: number } {
+function streaks(all: IntakeHistoryDay[], todayDay: DayString): { current: number; longest: number } {
+  const days = all.filter((day) => !day.xmas)
   let longest = 0
   let run = 0
   for (const day of days) {
@@ -210,6 +215,7 @@ export function weeklyRollups(days: IntakeHistoryDay[], target: number | null): 
     return {
       weekStart,
       loggedDays: logged.length,
+      countedDays: 7 - members.filter((day) => day.xmas).length,
       avgKcal,
       avgProteinG: mean(logged.map((day) => day.proteinG)),
       totalKcal: logged.reduce((sum, day) => sum + day.kcal, 0),

@@ -3,6 +3,8 @@
  * (SPEC §4); day-keyed values stay YYYY-MM-DD strings (SPEC §8).
  */
 
+import { XMAS } from './xmasMode.js'
+
 /** SQLite `YYYY-MM-DD HH:MM:SS` (UTC) → ISO-8601. */
 export function iso(value) {
   if (!value) return null
@@ -29,6 +31,7 @@ export function profilePayload(row) {
     carbG: num(row.carb_g),
     fatG: num(row.fat_g),
     chartWindowDays: num(row.chart_window_days) ?? 90,
+    xmas: { on: Boolean(row.xmas_mode), ...XMAS },
     updatedAt: iso(row.updated_at),
   }
 }

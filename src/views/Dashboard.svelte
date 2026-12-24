@@ -14,6 +14,7 @@
   import { actions, app, navigate } from '../lib/state.svelte'
   import { fmtKg, fmtKcal, fmtNumber, today } from '../lib/format'
   import { showToast } from '../lib/toast.svelte'
+  import { counted, xmasNow } from '../lib/xmas.svelte'
   import type { Phase, PhaseInput, WeightEntry } from '../lib/types'
   import { buildTrend, fitRate, trendChange, trendOn } from '../lib/weightTrend'
 
@@ -36,12 +37,14 @@
   let remainingKcal = $derived(
     metrics && metrics.intake.kcalTarget !== null ? Math.round(metrics.intake.kcalTarget - metrics.intake.kcal) : null,
   )
-  let latestWeight = $derived([...app.weights].sort((a, b) => b.date.localeCompare(a.date))[0])
+  /** Weigh-ins that count (Christmas-mode days do not). */
+  const weights = $derived(counted(app.weights))
+  let latestWeight = $derived([...weights].sort((a, b) => b.date.localeCompare(a.date))[0])
   // Smoothed trend (lib/weightTrend.ts) rather than the server's 7-day mean,
   // which collapses to the single weigh-in when a week has only one.
-  const trend = $derived(buildTrend(app.weights, today()))
+  const trend = $derived(buildTrend(weights, today()))
   const trendKg = $derived(trendOn(trend, today()))
-  const pace = $derived(fitRate(app.weights, today(), 28))
+  const pace = $derived(fitRate(weights, today(), 28))
   const change7 = $derived(trendChange(trend, today(), 7))
 
   function direction(value: number | null): 'up' | 'down' | 'neutral' {
@@ -118,10 +121,10 @@
       <h1 class="view-title">Dashboard</h1>
       <p class="view-subtitle">The trend matters more than any single day.</p>
     </div>
-    <button class="button button--primary" type="button" onclick={() => openLog()}><Icon name="plus" size={19} /> Log weight</button>
+    {#if !xmasNow()}<button class="button button--primary" type="button" onclick={() => openLog()}><Icon name="plus" size={19} /> Log weight</button>{/if}
   </header>
 
-  <SharedMealInbox />
+  {#if !xmasNow()}<SharedMealInbox />{/if}
 
   {#if metrics}
     <section class="dashboard-summary" aria-label="Current weight and goal progress">
@@ -153,7 +156,7 @@
       </div>
       <div class="metric-card-content">
         <div class="range-wrap"><SegmentedControl options={RANGES} value={String(range)} ariaLabel="Chart time range" onchange={changeRange} /></div>
-        <WeightChart entries={app.weights} phases={app.phases} windowDays={range} />
+        <WeightChart entries={weights} phases={app.phases} windowDays={range} />
         <ul class="chart-legend" aria-label="Chart legend">
           <li><span class="legend-line" aria-hidden="true"></span>Trend</li>
           <li><span class="legend-dot" aria-hidden="true"></span>Weigh-ins</li>
@@ -162,7 +165,7 @@
       </div>
     </section>
 
-    {#if metrics}
+    {#if metrics && !xmasNow()}
       <section class="metric-card calorie-card">
         <div class="metric-card-header">
           <div class="metric-card-heading"><span class="metric-card-icon"><Icon name="flame" size={20} /></span><h2 class="metric-card-title">Today’s calories</h2></div>
@@ -340,6 +343,7 @@
     .dashboard-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
     .chart-card { grid-column: span 8; }
     .calorie-card { grid-column: span 4; }
+    .chart-card:not(:has(+ .calorie-card)) { grid-column: 1 / -1; }
     .metrics-section { grid-column: 1 / -1; }
     .intake-card { grid-column: span 5; }
     .tdee-slot { grid-column: span 7; }

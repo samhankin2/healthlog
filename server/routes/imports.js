@@ -13,6 +13,7 @@ import { asObject, optionalString } from '../lib/validate.js'
 import { isISODate, today } from '../lib/metrics.js'
 import { parseCsv } from '../lib/csv.js'
 import { findMeal, insertMeal } from '../lib/meals.js'
+import { xmasDays } from '../lib/xmasMode.js'
 
 /* ------------------------------------------------------------------ */
 /* Column sniffing                                                     */
@@ -154,6 +155,7 @@ function importWeightJson(db, userId, data) {
   const phases = Array.isArray(data?.phases) ? data.phases : []
   const profile = data?.profile && typeof data.profile === 'object' ? data.profile : null
 
+  const closed = xmasDays(db, userId) // Christmas mode: those days take no logging
   let importedEntries = 0
   let skippedEntries = 0
   let importedPhases = 0
@@ -171,7 +173,7 @@ function importWeightJson(db, userId, data) {
   for (const entry of entries) {
     const date = typeof entry?.date === 'string' ? entry.date.trim() : ''
     const weight = Number(entry?.weightKg ?? entry?.weight_kg)
-    if (!isISODate(date) || !Number.isFinite(weight) || weight <= 0 || weight > 700) {
+    if (!isISODate(date) || closed(date) || !Number.isFinite(weight) || weight <= 0 || weight > 700) {
       skippedEntries++
       continue
     }
@@ -358,6 +360,7 @@ export function registerImportRoutes(router) {
 
     const fallbackDay = today()
     const db = getDb()
+    const closed = xmasDays(db, user.id) // Christmas mode: those days take no logging
     const created = []
     let skipped = 0
 
@@ -366,11 +369,11 @@ export function registerImportRoutes(router) {
         if (rows[i].every((cell) => String(cell).trim() === '')) continue
         const line = lines[i] ?? i + 2
         const parsed = parseRow(rows[i], headers, mapping)
-        if (!parsed.name || !Number.isFinite(parsed.kcal)) {
+        const day = parsed.date ?? fallbackDay
+        if (!parsed.name || !Number.isFinite(parsed.kcal) || closed(day)) {
           skipped++
           continue
         }
-        const day = parsed.date ?? fallbackDay
         const id = insertMeal(db, user.id, {
           eatenAt: `${day}T12:00:00.000Z`,
           day,

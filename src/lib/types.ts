@@ -24,9 +24,11 @@ export interface Profile {
   carbG: number | null
   fatG: number | null
   chartWindowDays: number
+  /** Christmas mode: while on, the days from..to take no logging and count for nothing. */
+  xmas?: { on: boolean; from: DayString; to: DayString }
 }
 
-export type ProfilePatch = Partial<Omit<Profile, 'chartWindowDays'>> & Pick<Partial<Profile>, 'chartWindowDays'>
+export type ProfilePatch = Partial<Omit<Profile, 'xmas'>> & { xmasMode?: boolean }
 
 export interface WeightEntry {
   id: string
@@ -195,6 +197,8 @@ export interface IntakeHistoryDay extends Nutrition {
   fatTargetG?: number | null
   /** The target period the day falls in; null outside every period. Charts segment on it. */
   targetPeriodId?: string | null
+  /** A Christmas-mode day: always empty, and not a missed day either. */
+  xmas?: boolean
 }
 
 /** A dated calorie/macro target (SPEC §6 "Target periods"). Null macros use the profile's. */

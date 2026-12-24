@@ -191,34 +191,54 @@ export function averageLast(entries, endDate, days) {
   return inRange.reduce((a, e) => a + e.weightKg, 0) / inRange.length
 }
 
-/** Current and longest streak of consecutive logged calendar days. */
-export function computeStreaks(dates, now = today()) {
-  if (dates.length === 0) return { streak: 0, longest: 0 }
-  const set = new Set(dates)
+/**
+ * Current and longest streak of consecutive logged calendar days. `closed` days
+ * (Christmas mode) are stepped over: they neither add to a streak nor break it.
+ */
+export function computeStreaks(dates, now = today(), closed = () => false) {
+  const set = new Set(dates.filter((d) => !closed(d)))
+  if (set.size === 0) return { streak: 0, longest: 0 }
   const sorted = [...set].sort()
+  /** The last countable day before `day`. */
+  const before = (day) => {
+    let d = addDays(day, -1)
+    while (closed(d)) d = addDays(d, -1)
+    return d
+  }
 
   let longest = 1
   let run = 1
   for (let i = 1; i < sorted.length; i++) {
-    if (daysBetween(sorted[i - 1], sorted[i]) === 1) run++
+    if (before(sorted[i]) === sorted[i - 1]) run++
     else run = 1
     if (run > longest) longest = run
   }
 
-  // Current streak: count back from today, or from yesterday if today unlogged.
-  let cursor = set.has(now) ? now : addDays(now, -1)
+  // Current streak: count back from today, or from the day before if today is unlogged.
+  let cursor = set.has(now) ? now : before(now)
   let streak = 0
   while (set.has(cursor)) {
     streak++
-    cursor = addDays(cursor, -1)
+    cursor = before(cursor)
   }
   return { streak, longest }
 }
 
-/** Overall dashboard stats across all entries. */
-export function computeOverallStats(entries, profile, now = today()) {
+/** How many days of [start, end] are `closed`. */
+function countClosed(start, end, closed) {
+  let n = 0
+  for (let d = start; d <= end; d = addDays(d, 1)) if (closed(d)) n++
+  return n
+}
+
+/** Overall dashboard stats across all entries. `closed` days are not expected to be logged. */
+export function computeOverallStats(entries, profile, now = today(), closed = () => false) {
   const sorted = sortEntries(entries)
   const base = computeRangeStats(entries, sorted[0]?.date ?? now, now)
+  if (sorted.length) {
+    const open = daysBetween(sorted[0].date, now) + 1 - countClosed(sorted[0].date, now, closed)
+    base.adherence = open > 0 ? base.count / open : 0
+  }
 
   const latest = sorted[sorted.length - 1] ?? null
   const totalChange = latest && sorted.length > 1 ? latest.weightKg - sorted[0].weightKg : null
@@ -256,7 +276,7 @@ export function computeOverallStats(entries, profile, now = today()) {
     trend = Math.abs(t) < 1e-9 ? 0 : t
   }
 
-  const { streak, longest } = computeStreaks(sorted.map((e) => e.date), now)
+  const { streak, longest } = computeStreaks(sorted.map((e) => e.date), now, closed)
 
   return {
     ...base,
@@ -415,15 +435,19 @@ export const ADAPTIVE_TDEE_RULES = { windowDays: 28, minLoggedDays: 14, minWeigh
  *   tdee = avgIntake − slopeKgPerDay × KCAL_PER_KG
  *
  * `intakeDays`: [{ day, kcal }] (only days with meals). `entries`: [{ date, weightKg }].
+ * `closed` days (Christmas mode) are out of the window altogether, and so is the
+ * weight change across them: the food behind it was never logged, so the slope
+ * is fitted within each stretch between closed days and pooled.
  * Returns `kcal: null` with a `reason` when there is not enough data.
  */
-export function computeAdaptiveTdee(intakeDays, entries, endDay, rules = ADAPTIVE_TDEE_RULES) {
-  const { windowDays, minLoggedDays, minWeighIns, minSpanDays } = rules
+export function computeAdaptiveTdee(intakeDays, entries, endDay, { rules = ADAPTIVE_TDEE_RULES, closed = () => false } = {}) {
+  const { windowDays: spanOfWindow, minLoggedDays, minWeighIns, minSpanDays } = rules
   const to = addDays(endDay, -1)
-  const from = addDays(to, -(windowDays - 1))
+  const from = addDays(to, -(spanOfWindow - 1))
+  const windowDays = spanOfWindow - countClosed(from, to, closed)
 
-  const logged = intakeDays.filter((d) => d.day >= from && d.day <= to && Number(d.kcal) > 0)
-  const weighIns = sortEntries(entries).filter((e) => e.date >= from && e.date <= to)
+  const logged = intakeDays.filter((d) => d.day >= from && d.day <= to && !closed(d.day) && Number(d.kcal) > 0)
+  const weighIns = sortEntries(entries).filter((e) => e.date >= from && e.date <= to && !closed(e.date))
   const spanDays = weighIns.length > 1 ? daysBetween(weighIns[0].date, weighIns[weighIns.length - 1].date) : 0
 
   const base = {
@@ -443,19 +467,21 @@ export function computeAdaptiveTdee(intakeDays, entries, endDay, rules = ADAPTIV
   if (logged.length < minLoggedDays) missing.push(`${minLoggedDays - logged.length} more day${minLoggedDays - logged.length === 1 ? '' : 's'} of food logging`)
   if (weighIns.length < minWeighIns) missing.push(`${minWeighIns - weighIns.length} more weigh-in${minWeighIns - weighIns.length === 1 ? '' : 's'}`)
   else if (spanDays < minSpanDays) missing.push(`weigh-ins spread over at least ${minSpanDays} days`)
-  if (missing.length) return { ...base, reason: `Needs ${missing.join(' and ')} in the last ${windowDays} days.` }
+  if (missing.length) return { ...base, reason: `Needs ${missing.join(' and ')} in the last ${spanOfWindow} days.` }
 
-  // Least-squares slope, x in days from the window start.
-  const xs = weighIns.map((e) => daysBetween(from, e.date))
-  const ys = weighIns.map((e) => e.weightKg)
-  const n = xs.length
-  const mx = xs.reduce((a, b) => a + b, 0) / n
-  const my = ys.reduce((a, b) => a + b, 0) / n
+  // Least-squares slope, x in days from the window start. One stretch unless
+  // closed days split the window; each is centred on its own mean.
+  const stretches = Map.groupBy(weighIns, (e) => countClosed(from, e.date, closed))
   let sxy = 0
   let sxx = 0
-  for (let i = 0; i < n; i++) {
-    sxy += (xs[i] - mx) * (ys[i] - my)
-    sxx += (xs[i] - mx) ** 2
+  for (const stretch of stretches.values()) {
+    const xs = stretch.map((e) => daysBetween(from, e.date))
+    const mx = xs.reduce((a, b) => a + b, 0) / xs.length
+    const my = stretch.reduce((a, e) => a + e.weightKg, 0) / xs.length
+    stretch.forEach((e, i) => {
+      sxy += (xs[i] - mx) * (e.weightKg - my)
+      sxx += (xs[i] - mx) ** 2
+    })
   }
   const slopePerDay = sxx > 0 ? sxy / sxx : 0
   const avgIntake = logged.reduce((a, d) => a + Number(d.kcal), 0) / logged.length

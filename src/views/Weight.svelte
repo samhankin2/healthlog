@@ -9,6 +9,7 @@
   import { actions, app, navigate } from '../lib/state.svelte'
   import { addDays, daysApart, fmtKg, fmtNumber, fmtShort, fmtWithDay, today } from '../lib/format'
   import { showToast } from '../lib/toast.svelte'
+  import { counted, xmasNow } from '../lib/xmas.svelte'
   import {
     buildTrend, fitRate, goalEta, kcalPerDay, monthlyPeriods, noiseKg, trendChange, trendOn, weekdayBias, weeklyPeriods,
     type Period,
@@ -32,7 +33,7 @@
   let allMonths = $state(false)
 
   const now = today()
-  const entries = $derived([...app.weights].sort((a, b) => a.date.localeCompare(b.date)))
+  const entries = $derived([...counted(app.weights)].sort((a, b) => a.date.localeCompare(b.date)))
   const trend = $derived(buildTrend(entries, now))
   const latest = $derived(entries[entries.length - 1] ?? null)
   const trendNow = $derived(trendOn(trend, now))
@@ -171,7 +172,7 @@
       <h1 class="view-title">Weight</h1>
       <p class="view-subtitle">Trend, pace and week-by-week change.</p>
     </div>
-    <button class="button button--primary" type="button" onclick={() => openLog()}><Icon name="plus" size={19} /> Log weight</button>
+    {#if !xmasNow()}<button class="button button--primary" type="button" onclick={() => openLog()}><Icon name="plus" size={19} /> Log weight</button>{/if}
   </header>
 
   {#if entries.length === 0}

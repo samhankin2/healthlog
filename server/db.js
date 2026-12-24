@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS profile (
   carb_g          INTEGER,
   fat_g           INTEGER,
   chart_window_days INTEGER NOT NULL DEFAULT 90,
+  xmas_mode       INTEGER NOT NULL DEFAULT 0,    -- 1 = the days in lib/xmasMode.js take no logging and count for nothing
   updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -872,6 +873,7 @@ export function migrate(db) {
   db.exec(SCHEMA)
   migrateMacroPctToGrams(db)
   addColumns(db, 'activities', ACTIVITY_EXTRA_COLUMNS)
+  addColumns(db, 'profile', { xmas_mode: 'INTEGER NOT NULL DEFAULT 0' }) // Christmas mode (lib/xmasMode.js)
   addColumns(db, 'exercises', { rep_min: 'INTEGER', rep_max: 'INTEGER' }) // rep range; null = automatic
   addColumns(db, 'exercises', { per_side: 'INTEGER NOT NULL DEFAULT 0' }) // 1 = one side at a time (each arm its own entry)
   addColumns(db, 'integrations', { export_day: 'TEXT', export_count: 'INTEGER' }) // Cronometer's daily export budget

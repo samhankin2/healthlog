@@ -9,6 +9,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { withTx } from '../db.js'
+import { xmasDays } from './xmasMode.js'
 
 const isDay = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
 const LOCAL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?/
@@ -265,9 +266,13 @@ function rowsToPayload(rows, map, extra = {}) {
   })
 }
 
-/** Everything the Insights tab needs for [from, to], in one round trip. */
+/**
+ * Everything the Insights tab needs for [from, to], in one round trip.
+ * Christmas-mode days are left out (SPEC §6 "Christmas mode"), like days without the watch.
+ */
 export function insightsPayload(db, userId, from, to) {
-  const q = (sql) => db.prepare(sql).all(userId, from, to)
+  const closed = xmasDays(db, userId)
+  const q = (sql) => db.prepare(sql).all(userId, from, to).filter((r) => !closed(r.day))
   const days = q(`SELECT a.*, w.* , a.day AS day FROM daily_activity a LEFT JOIN daily_wellness w ON w.user_id = a.user_id AND w.day = a.day
                   WHERE a.user_id = ? AND a.day >= ? AND a.day <= ? ORDER BY a.day`)
   const daily = rowsToPayload(days, { ...ACTIVITY_DAY, ...WELLNESS })
@@ -281,10 +286,9 @@ export function insightsPayload(db, userId, from, to) {
     }
     return out
   })
-  const intake = db.prepare(`SELECT day, SUM(kcal) AS kcal, SUM(protein_g) AS protein FROM meals WHERE user_id = ? AND day >= ? AND day <= ? GROUP BY day ORDER BY day`)
-    .all(userId, from, to)
+  const intake = q('SELECT day, SUM(kcal) AS kcal, SUM(protein_g) AS protein FROM meals WHERE user_id = ? AND day >= ? AND day <= ? GROUP BY day ORDER BY day')
     .map((r) => ({ day: r.day, kcal: r.kcal, proteinG: r.protein }))
-  const weights = db.prepare('SELECT date AS day, weight_kg FROM weight_entries WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date').all(userId, from, to)
+  const weights = q('SELECT date AS day, weight_kg FROM weight_entries WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date')
     .map((r) => ({ day: r.day, weightKg: r.weight_kg }))
   const records = db.prepare('SELECT * FROM personal_records WHERE user_id = ? ORDER BY type').all(userId)
     .map((r) => ({ type: r.type, value: r.value, achievedAt: r.achieved_at, externalId: r.external_id }))

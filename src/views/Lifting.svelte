@@ -15,6 +15,7 @@
   import { shiftDay, weekStart } from '../lib/insights'
   import { deloadAdvice, fmtPlan } from '../lib/progression'
   import { activeWorkout, lift, loadLifting, startRoutine, startWorkout } from '../lib/lifting.svelte'
+  import { counted, xmasNow } from '../lib/xmas.svelte'
   import type { Routine } from '../lib/types'
 
   onMount(() => void loadLifting(true))
@@ -24,17 +25,19 @@
   const pageId = $derived(sub.split('/')[1] ?? '')
   const todayDay = today()
 
-  const bw = $derived(bodyweightLookup(app.weights.map((w) => ({ day: w.date, weightKg: w.weightKg }))))
+  const bw = $derived(bodyweightLookup(counted(app.weights).map((w) => ({ day: w.date, weightKg: w.weightKg }))))
   const exMap = $derived(new Map(lift.exercises.map((e) => [e.id, e])))
-  const stats = $derived(allExerciseStats(lift.exercises, lift.workouts, bw, todayDay))
+  /** Sessions the stats use: not the ones on Christmas-mode days. */
+  const workouts = $derived(counted(lift.workouts))
+  const stats = $derived(allExerciseStats(lift.exercises, workouts, bw, todayDay))
   const deload = $derived(deloadAdvice([...stats.values()], todayDay))
   const active = $derived(activeWorkout())
   // Finished sessions only: the one in progress is not a session yet.
   const done = $derived(sortWorkouts(lift.workouts.filter((w) => w.id !== active?.id && w.sets.some(isHard))).reverse())
   const used = $derived([...stats.values()].filter((s) => s.sessions.length).sort((a, b) => (b.lastDay ?? '').localeCompare(a.lastDay ?? '')))
-  const weeks = $derived(muscleWeeks(lift.workouts, exMap, shiftDay(todayDay, -83), todayDay, bw))
+  const weeks = $derived(muscleWeeks(workouts, exMap, shiftDay(todayDay, -83), todayDay, bw))
   const thisWeek = $derived(weeks[weeks.length - 1])
-  const firstDay = $derived(firstLiftDay(lift.workouts))
+  const firstDay = $derived(firstLiftDay(workouts))
   const avgWeeks = $derived(firstDay === null ? 4 : Math.max(1, Math.min(4, weeks.filter((w) => shiftDay(w.week, 6) >= firstDay).length)))
   const muscles = $derived(muscleAverages(weeks, 4, firstDay).filter((m) => m.sets > 0))
   const templates = $derived.by(() => {
@@ -86,7 +89,7 @@
       <div class="card pad" role="alert"><p>{lift.error}</p><button class="button button--secondary" type="button" onclick={() => loadLifting(true)}>Try again</button></div>
     {:else if page === 'history'}
       <button class="button button--secondary" type="button" onclick={() => navigate('lifting')}><Icon name="chevron-left" size={18} /> Back</button>
-      <button class="button button--secondary" type="button" onclick={logPast}><Icon name="plus" size={18} /> Log a past session</button>
+      {#if !xmasNow()}<button class="button button--secondary" type="button" onclick={logPast}><Icon name="plus" size={18} /> Log a past session</button>{/if}
       <ul class="hist">
         {#each done as w (w.id)}
           {@const s = workoutSummary(w, exMap, bw)}
@@ -100,12 +103,12 @@
         {:else}<li class="muted">No sessions yet.</li>{/each}
       </ul>
     {:else}
-      {#if active}
+      {#if active && !xmasNow()}
         <section class="resume card">
           <div><b>{active.name || 'Workout'} in progress</b><span>{active.sets.length} sets logged</span></div>
           <button class="button button--primary big" type="button" onclick={() => navigate('lifting', `log/${active.id}`)}>Resume</button>
         </section>
-      {:else}
+      {:else if !xmasNow()}
         {#each lift.routines as r (r.id)}
           <section class="routine card" aria-label="Routine: {r.name}">
             <div class="r-head">

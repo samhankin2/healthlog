@@ -67,6 +67,8 @@ server/               API — node:http + node:sqlite, zero runtime dependencies
   lib/mcpTools.js     MCP tool catalogue; routes/mcp.js runs each tool through the real routes
   lib/laneway/        Laneway (the laneway frontend's API): store.js list/sits/calendar/ideas + the meal
                       plan's "out" nights; geo.js Maps-link coordinates, Nominatim lookups, link unfurl
+  lib/xmasMode.js     Christmas mode (SPEC §6): the days that take no logging and count for nothing. A new way to
+                      log must call assertCanLog; a new stat must leave out xmasDays (client: lib/xmas.svelte.ts)
   routes/xmas.js      Christmas list for two phones: open, no sign-in, so NO database access - one JSON file
                       (SPEC §6 "Christmas list"). Disposable: its header says what to delete
 sync/
@@ -95,6 +97,7 @@ qa/                   smoke / API / browser checks
                       target-periods-test.mjs: dated calorie targets - routes, overlaps, per-day dashboard targets
                       laneway-api-test.mjs: Laneway API with a fake Nominatim - list, sits, calendar,
                       meal-plan out nights and conflicts, ideas, swipes, scoping
+                      xmas-mode-test.mjs: Christmas mode - every logging route refused, stats step over the days
                       xmas-api-test.mjs: Christmas list - two phones, hostile input, database untouched
 ```
 

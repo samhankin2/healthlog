@@ -8,10 +8,12 @@
   import type { IconName } from './lib/icons'
   import { showToast } from './lib/toast.svelte'
   import { loadSharing, resetSharing } from './lib/sharing.svelte'
+  import { xmasNow } from './lib/xmas.svelte'
   import Button from './lib/components/Button.svelte'
   import EmptyState from './lib/components/EmptyState.svelte'
   import Icon from './lib/components/Icon.svelte'
   import Toast from './lib/components/Toast.svelte'
+  import XmasNote from './lib/components/XmasNote.svelte'
   import Login from './views/Login.svelte'
   import Chat from './views/Chat.svelte'
   import Dashboard from './views/Dashboard.svelte'
@@ -257,7 +259,10 @@
         <span class="screen-title">{TITLES[current]}</span>
       </header>
       <main class="view-host" id="main-content" tabindex="-1">
-        {#if current === 'chat'}
+        {#if xmasNow() && current !== 'chat' && current !== 'settings'}<XmasNote />{/if}
+        {#if current === 'chat' && xmasNow()}
+          <XmasNote full />
+        {:else if current === 'chat'}
           <Chat />
         {:else if current === 'dashboard'}
           <Dashboard />

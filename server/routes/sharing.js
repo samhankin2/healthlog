@@ -15,6 +15,7 @@ import { asObject, alias } from '../lib/validate.js'
 import { attachItems, findMeal, insertMeal } from '../lib/meals.js'
 import { linkedPartner, partnerLink, partnerPayload, shortName } from '../lib/partners.js'
 import { iso } from '../lib/shape.js'
+import { assertCanLog } from '../lib/xmasMode.js'
 import { resolveDay, readMealInput } from './meals.js'
 
 const MAX_PENDING = 50
@@ -153,6 +154,7 @@ export function registerSharingRoutes(router) {
             fatG: i.fat_g,
           }))
     const day = resolveDay(body, source.day)
+    assertCanLog(db, user.id, day)
     const eatenAtRaw = alias(body, 'eatenAt', 'eaten_at')
     const eatenAt =
       typeof eatenAtRaw === 'string' && eatenAtRaw.trim()

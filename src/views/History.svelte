@@ -7,6 +7,7 @@
   import { actions, app } from '../lib/state.svelte'
   import { fmtKg, fmtLong, fmtMacro, fmtNumber, fmtTime, today } from '../lib/format'
   import { showToast } from '../lib/toast.svelte'
+  import { onXmas, xmasNow } from '../lib/xmas.svelte'
   import { partnerName } from '../lib/sharing.svelte'
   import type { Meal, MealPatch, WeightEntry } from '../lib/types'
 
@@ -131,7 +132,7 @@
 <div class="view view--history">
   <header class="view-header history-header">
     <div><h1 class="view-title">History</h1><p class="view-subtitle">Your weigh-ins and meals, with room to correct the record.</p></div>
-    <button class="button button--primary" type="button" onclick={() => openLog()}><Icon name="plus" size={19} /> Log weight</button>
+    {#if !xmasNow()}<button class="button button--primary" type="button" onclick={() => openLog()}><Icon name="plus" size={19} /> Log weight</button>{/if}
   </header>
 
   <div class="history-layout">
@@ -142,7 +143,7 @@
           <span class="empty-state-icon"><Icon name="scale" size={27} /></span>
           <h3 class="empty-state-title">No history yet</h3>
           <p class="empty-state-message">Once you log a weight it will show up here.</p>
-          <button class="button button--primary" type="button" onclick={() => openLog()}>Record first weight</button>
+          {#if !xmasNow()}<button class="button button--primary" type="button" onclick={() => openLog()}>Record first weight</button>{/if}
         </div>
       {:else}
         <div class="month-groups">
@@ -155,9 +156,9 @@
                     <div class="entry-date-block"><strong>{Number(entry.date.slice(8, 10))}</strong><span>{fmtLong(entry.date).split(' ')[1]} {entry.date.slice(0, 4)}</span></div>
                     <div class="entry-copy">
                       <strong>{fmtKg(entry.weightKg)}</strong>
-                      <span>{entry.note || 'No note'}</span>
+                      <span>{onXmas(entry.date) ? 'Christmas mode: not counted' : entry.note || 'No note'}</span>
                     </div>
-                    <button class="icon-button" type="button" aria-label={`Edit weigh-in for ${fmtLong(entry.date)}, ${fmtKg(entry.weightKg)}`} onclick={() => openLog(entry)}><Icon name="edit" size={18} /></button>
+                    {#if !onXmas(entry.date)}<button class="icon-button" type="button" aria-label={`Edit weigh-in for ${fmtLong(entry.date)}, ${fmtKg(entry.weightKg)}`} onclick={() => openLog(entry)}><Icon name="edit" size={18} /></button>{/if}
                     <button class="icon-button danger-icon" type="button" aria-label={`Delete weigh-in for ${fmtLong(entry.date)}`} onclick={() => { deletingWeight = entry }}><Icon name="trash" size={18} /></button>
                   </li>
                 {/each}
@@ -208,7 +209,11 @@
                     <button class="button button--ghost" type="button" aria-label={`Share ${meal.name} with ${partner}`} disabled={sharingId === meal.id} onclick={() => shareMeal(meal)}><Icon name="heart" size={17} /> Share</button>
                   {/if}
                 {/if}
-                <button class="button button--secondary" type="button" aria-label={`Edit ${meal.name}`} onclick={() => { editingMeal = meal }}><Icon name="edit" size={17} /> Edit</button>
+                {#if onXmas(meal.day)}
+                  <span class="badge">Christmas mode: not counted</span>
+                {:else}
+                  <button class="button button--secondary" type="button" aria-label={`Edit ${meal.name}`} onclick={() => { editingMeal = meal }}><Icon name="edit" size={17} /> Edit</button>
+                {/if}
                 <button class="icon-button danger-icon" type="button" aria-label={`Delete ${meal.name}`} onclick={() => { deletingMeal = meal }}><Icon name="trash" size={18} /></button>
               </div>
             </li>

@@ -35,6 +35,7 @@ import path from 'node:path'
 import { dataDir, withTx } from '../db.js'
 import { parseCsv } from './csv.js'
 import { insertMeal } from './meals.js'
+import { xmasDays } from './xmasMode.js'
 import { addDays, isISODate, today } from './metrics.js'
 
 const PROVIDER = 'cronometer'
@@ -474,9 +475,13 @@ export function storeDaily(db, userId, from, to, csvText) {
 }
 
 function storeMeals(db, userId, from, to, meals, rows, description) {
-  const inRange = meals.filter((m) => m.day >= from && m.day <= to)
+  // Christmas mode: its days take nothing new, and keep whatever they already had.
+  const closed = xmasDays(db, userId)
+  const inRange = meals.filter((m) => m.day >= from && m.day <= to && !closed(m.day))
   return withTx(db, () => {
-    const removed = db.prepare("DELETE FROM meals WHERE user_id = ? AND source = 'cronometer' AND day >= ? AND day <= ?").run(userId, from, to)
+    const remove = db.prepare("DELETE FROM meals WHERE user_id = ? AND source = 'cronometer' AND day = ?")
+    let removed = 0
+    for (let day = from; day <= to; day = addDays(day, 1)) if (!closed(day)) removed += Number(remove.run(userId, day).changes)
     for (const m of inRange) {
       // Servings meals sum their items; a day total carries its own figures.
       const sum = (k) => (m.items.length ? m.items.reduce((acc, it) => acc + it[k], 0) : m[k] ?? 0)
@@ -494,7 +499,7 @@ function storeMeals(db, userId, from, to, meals, rows, description) {
         items: m.items,
       })
     }
-    return { meals: inRange.length, servings: rows, replaced: Number(removed.changes) }
+    return { meals: inRange.length, servings: rows, replaced: removed }
   })
 }
 
