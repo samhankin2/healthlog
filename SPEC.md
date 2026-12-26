@@ -587,6 +587,13 @@ DELETE /api/meals/:id                        -> 200 { ok:true, deleted:<id> }
 GET    /api/foods  -> 200 { ok:true, foods:[{id,name,serving,kcal,proteinG,carbsG,fatG,createdAt}] }
 POST   /api/foods  { name, serving?, kcal, proteinG, carbsG, fatG } -> 201 { ok:true, food:{...} }
 DELETE /api/foods/:id -> 200 { ok:true, deleted:<id> }
+GET    /api/foods/eaten?from=YYYY-MM-DD&to=YYYY-MM-DD&limit=10
+                   -> 200 { ok:true, from, to, foods:[{name,days,times,avgKcal,lastDay}] }
+       # What was eaten most between two dates (both required, else 400; limit 1..50).
+       # Grouped by name (case and spacing ignored, the latest spelling shown), most
+       # distinct days first. A Cronometer meal is named after its group
+       # ("Breakfast"), so its items count; any other meal counts by its own name.
+       # Zero-calorie entries are left out.
 ```
 
 ### Chat / AI
@@ -1774,6 +1781,36 @@ method and a project's notes are saved too: they are ours to change, and a meal 
   Charts are hand-drawn SVG (`src/lib/viz/`):
   hover and arrow-key reading (ARIA slider with value text), a legend for every
   multi-series chart, palette validated for colour-vision deficiency.
+- **Year in review** (`#/review`, `#/review/<year>`; no tab of its own, a card on
+  Insights opens it and the Insights tab stays highlighted; the card also shows
+  without watch data). `src/lib/yearReview.ts` (pure) builds it from the whole
+  Insights payload and the lifting log, with the definitions those views use;
+  the server adds only that year's targets per day (`GET /api/dashboard`) and
+  the foods eaten most (`GET /api/foods/eaten`), and the page works without
+  either. A year runs to 31 December, or to today while it is running. The
+  default is the current year, in January the one that just ended, else the
+  newest with data. Contents, each left out when there is no data for it:
+  - the **wheel**: one line per day of the year, length = minutes trained
+    (square-root scale), colour = the day's main sport; with no training
+    recorded it marks the days food or weight was logged;
+  - a one-sentence summary and headline figures;
+  - chapters: Training, Strength (heaviest barbell working set drawn with its
+    plates; each main lift's best against its first four weeks), Sleep (every
+    night a star: date across, bedtime up, size = score), Heart and fitness,
+    Weight (trend weight, from 1 January only if the scale was used in the two
+    weeks before), Food;
+  - **Month by month**: small multiples that share one reading; a month needs 5
+    readings for an average, and months before tracking began are blank;
+  - **Days that stood out**, in date order; one activity with several firsts is
+    one entry.
+  Comparisons are with the same dates a year earlier. An average is compared
+  only when that year has 30 readings and at least half as many as this one; a
+  total only when tracking began within its first two weeks.
+  This page is the one exception to the app's calm look: a dark stage in both
+  themes, with large type, count-ups, sweeps and confetti. All of that motion
+  sits behind `prefers-reduced-motion: no-preference`; with reduced motion
+  everything is in place at once. The charts keep the usual rules (hover,
+  arrow-key reading, validated palette, contrast).
 - **Login screen** when there is no token: email, password, and an "I have an
   invite code" toggle for registration.
 - **Chat view**: message list (user bubbles right / assistant left), an input

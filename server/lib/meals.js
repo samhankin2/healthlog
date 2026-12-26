@@ -136,3 +136,40 @@ export function listMeals(db, userId, { day = null, limit = 50, offset = 0 } = {
         .all(userId, limit, offset)
   return attachItems(db, rows)
 }
+
+/**
+ * Foods eaten in [from, to], grouped by name, the ones on the most days first
+ * (SPEC §6 "Meals and foods"). A Cronometer meal is named after its group
+ * ("Breakfast"), so its items are the foods; every other meal is one food by
+ * its own name. Zero-calorie entries (water) are left out.
+ */
+export function eatenFoods(db, userId, { from, to, limit = 10 }) {
+  const rows = db
+    .prepare(
+      `SELECT name, day, kcal FROM meals
+        WHERE user_id = ? AND day >= ? AND day <= ? AND source <> 'cronometer' AND kcal > 0
+       UNION ALL
+       SELECT i.name AS name, m.day AS day, i.kcal AS kcal
+         FROM meal_items i JOIN meals m ON m.id = i.meal_id
+        WHERE m.user_id = ? AND m.day >= ? AND m.day <= ? AND m.source = 'cronometer' AND i.kcal > 0
+        ORDER BY day`,
+    )
+    .all(userId, from, to, userId, from, to)
+  const groups = new Map()
+  for (const row of rows) {
+    const name = row.name.trim().replace(/\s+/g, ' ')
+    const key = name.toLocaleLowerCase()
+    if (!key) continue
+    let g = groups.get(key)
+    if (!g) groups.set(key, (g = { days: new Set(), times: 0, kcal: 0 }))
+    g.name = name // rows run oldest to newest, so the latest spelling wins
+    g.lastDay = row.day
+    g.days.add(row.day)
+    g.times++
+    g.kcal += Number(row.kcal)
+  }
+  return [...groups.values()]
+    .map((g) => ({ name: g.name, days: g.days.size, times: g.times, avgKcal: Math.round(g.kcal / g.times), lastDay: g.lastDay }))
+    .sort((a, b) => b.days - a.days || b.times - a.times || b.lastDay.localeCompare(a.lastDay) || a.name.localeCompare(b.name))
+    .slice(0, limit)
+}

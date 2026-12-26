@@ -311,7 +311,7 @@ function baselineOf(map: Map<string, number | null>, day: string, days = 30): nu
   return vals.length >= 7 ? vals.reduce((a, b) => a + b, 0) / vals.length : null
 }
 
-const sleepTotal = (n: SleepNight): number | null => (isNum(n.deepS) || isNum(n.lightS) || isNum(n.remS) ? (n.deepS ?? 0) + (n.lightS ?? 0) + (n.remS ?? 0) : null)
+export const sleepTotal = (n: SleepNight): number | null => (isNum(n.deepS) || isNum(n.lightS) || isNum(n.remS) ? (n.deepS ?? 0) + (n.lightS ?? 0) + (n.remS ?? 0) : null)
 const clamp = (v: number, lo = 0, hi = 100): number => Math.max(lo, Math.min(hi, v))
 
 function recoveryFor(day: string, dayMap: Map<string, InsightDay>, sleepMap: Map<string, SleepNight>, rhrMap: Map<string, number | null>, hrvMap: Map<string, number | null>): Recovery | null {

@@ -16,6 +16,7 @@ import type {
   ChatMessage,
   DashboardPayload,
   DayString,
+  EatenFoodCount,
   Exercise,
   Food,
   FoodCsvMapping,
@@ -368,6 +369,11 @@ export const api = {
 
   getFoods(options?: ApiRequestOptions): Promise<SuccessResponse & { foods: Food[] }> {
     return request('/foods', {}, options)
+  },
+
+  /** What was eaten most between two days, most days first. */
+  getEatenFoods(range: { from: DayString; to: DayString; limit?: number }, options?: ApiRequestOptions): Promise<SuccessResponse & { foods: EatenFoodCount[] }> {
+    return request(`/foods/eaten${queryString(range)}`, {}, options)
   },
 
   createFood(input: FoodInput, options?: ApiRequestOptions): Promise<SuccessResponse & { food: Food }> {

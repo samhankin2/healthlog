@@ -31,7 +31,7 @@ reference/
 src/
   main.ts             entry: mount(App) — Svelte 5
   App.svelte          shell: auth gate, hash router, tab bar / side rail
-  views/              Login, Chat, Dashboard, Weight, Calories, Lifting, Insights, Foods, Settings, History, Activity
+  views/              Login, Chat, Dashboard, Weight, Calories, Lifting, Insights, YearReview, Foods, Settings, History, Activity
   lib/
     api.ts            the ONLY module that calls fetch
     auth.ts format.ts pwa.ts types.ts store.ts   framework-agnostic
@@ -40,6 +40,8 @@ src/
     components/       shared Svelte components
     panels/ charts/   view-specific components
     viz/              hand-drawn SVG charts for Insights (no chart library)
+    review/           Year in review only: day wheel, night sky, barbell, month panels, count-ups, reveal/confetti
+    yearReview.ts     Year in review numbers: chapters, comparisons, months, days that stood out (pure)
     zip.ts garminExport.ts insights.ts   Garmin export reader/normaliser + analysis (pure)
     lifting.ts        lift analysis: e1RM, records, status, load, Insights merge (pure)
     liftAnalysis.ts   lifting analytics: trends, strength index, form factors, rest, consistency (pure)
@@ -87,6 +89,7 @@ qa/                   smoke / API / browser checks
                       coros-test.mjs: COROS OAuth + MCP sync against a fake COROS
                       lifting-browser-test.mjs: headless-Edge run of the gym logger (after npm run build)
                       weight-trend-test.mjs: weight trend maths on synthetic weigh-ins with known answers
+                      year-review-test.mjs: year in review on synthetic data with known answers
                       progression-test.mjs: progression engine on realistic training histories
                       lift-analysis-test.mjs: analytics on synthetic logs with known answers
                       model-bench-test.mjs: background model panel recording + scoring (AI_MOCK)

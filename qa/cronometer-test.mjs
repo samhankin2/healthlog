@@ -216,6 +216,10 @@ async function run() {
   eq('isolation: user B sees none of it', r.json?.meals?.length, 0)
   r = await api('GET', '/api/cronometer', { token: b })
   eq('isolation: user B is not connected', r.json?.cronometer?.connected, false)
+  r = await api('GET', `/api/foods/eaten?from=${YESTERDAY}&to=${TODAY}`, { token: a })
+  eq('foods eaten: servings and logged meals, never the group names', r.json?.foods?.map((f) => f.name).sort(), ['Chat-logged banana', 'Chicken breast', 'Milk, "semi-skimmed"', 'Oats, rolled', 'Salmon, baked'])
+  r = await api('GET', `/api/foods/eaten?from=${YESTERDAY}&to=${TODAY}`, { token: b })
+  eq('isolation: user B has eaten none of it', r.json?.foods, [])
 
   /* ---------- re-sync replaces, edits and deletes carry over ---------- */
   fake.diary = fake.diary.filter((row) => !(row[0] === TODAY && row[2] === 'Lunch')) // deleted in Cronometer

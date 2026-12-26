@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { getDb } from '../db.js'
 import { requireUser } from '../auth.js'
 import { readJsonBody, sendJson, HttpError } from '../lib/http.js'
-import { alias, asObject, optionalNumber, optionalString, requireString } from '../lib/validate.js'
+import { alias, asObject, clampInt, optionalNumber, optionalString, requireString } from '../lib/validate.js'
+import { isISODate } from '../lib/metrics.js'
+import { eatenFoods } from '../lib/meals.js'
 import { foodPayload } from '../lib/shape.js'
 
 function macro(value, field) {
@@ -19,6 +21,17 @@ export function registerFoodRoutes(router) {
       .prepare('SELECT * FROM foods WHERE user_id = ? ORDER BY name COLLATE NOCASE ASC')
       .all(user.id)
     sendJson(res, 200, { ok: true, foods: rows.map(foodPayload) })
+  })
+
+  // What was eaten most between two days, for the year in review.
+  router.get('/api/foods/eaten', async ({ req, res, query }) => {
+    const user = requireUser(req)
+    const from = query.get('from')
+    const to = query.get('to')
+    if (!isISODate(from) || !isISODate(to)) throw new HttpError(400, 'from and to must be calendar dates (YYYY-MM-DD)')
+    if (from > to) throw new HttpError(400, 'from must not be after to')
+    const limit = clampInt(query.get('limit'), 1, 50, 10)
+    sendJson(res, 200, { ok: true, from, to, foods: eatenFoods(getDb(), user.id, { from, to, limit }) })
   })
 
   router.post('/api/foods', async ({ req, res }) => {

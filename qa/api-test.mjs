@@ -435,6 +435,34 @@ async function run() {
   r = await api('GET', '/api/foods', { token: authToken })
   eq('foods: GET lists the food', r.json?.foods?.length, 1)
 
+  /* ---------- foods eaten most (year in review) ---------- */
+  const eatenIds = []
+  for (const [day, name, kcal] of [
+    ['2019-03-01', 'Porridge', 300], ['2019-03-01', 'porridge ', 320], ['2019-03-02', 'Porridge', 340],
+    ['2019-03-01', 'Banana', 100], ['2019-03-02', 'Banana', 100], ['2019-03-03', 'banana', 103],
+    ['2019-03-02', 'Water', 0], ['2019-04-01', 'Pizza', 900],
+  ]) {
+    r = await api('POST', '/api/meals', { token: authToken, body: { day, name, kcal, proteinG: 1, carbsG: 1, fatG: 1 } })
+    eatenIds.push(r.json?.meal?.id)
+  }
+  r = await api('GET', '/api/foods/eaten?from=2019-03-01&to=2019-03-31', { token: authToken })
+  eq('eaten: 200', r.status, 200)
+  eq('eaten: by days first, names merged, no water, nothing outside the dates', JSON.stringify(r.json?.foods), JSON.stringify([
+    { name: 'banana', days: 3, times: 3, avgKcal: 101, lastDay: '2019-03-03' },
+    { name: 'Porridge', days: 2, times: 3, avgKcal: 320, lastDay: '2019-03-02' },
+  ]))
+  r = await api('GET', '/api/foods/eaten?from=2019-03-01&to=2019-04-01&limit=1', { token: authToken })
+  eq('eaten: limit', r.json?.foods?.length, 1)
+  r = await api('GET', '/api/foods/eaten?from=2019-02-30&to=2019-04-01', { token: authToken })
+  eq('eaten: a date that does not exist is a 400', r.status, 400)
+  r = await api('GET', '/api/foods/eaten?from=2019-03-01', { token: authToken })
+  eq('eaten: both dates are needed', r.status, 400)
+  r = await api('GET', '/api/foods/eaten?from=2019-04-01&to=2019-03-01', { token: authToken })
+  eq('eaten: from after to is a 400', r.status, 400)
+  r = await api('GET', '/api/foods/eaten?from=2019-03-01&to=2019-03-31')
+  eq('eaten: needs a session', r.status, 401)
+  for (const id of eatenIds) await api('DELETE', `/api/meals/${id}`, { token: authToken })
+
   r = await api('GET', '/api/dashboard?days=7', { token: authToken })
   eq('dashboard: intake kcal includes the meal', r.json?.metrics?.intake?.kcal, 380)
   eq('dashboard: intake protein', r.json?.metrics?.intake?.proteinG, 12)

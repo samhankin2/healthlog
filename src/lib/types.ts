@@ -392,7 +392,7 @@ export interface AppState {
   error: string | null
 }
 
-export type Route = 'chat' | 'dashboard' | 'weight' | 'calories' | 'foods' | 'settings' | 'history' | 'activity' | 'insights' | 'advanced' | 'lifting' | 'models'
+export type Route = 'chat' | 'dashboard' | 'weight' | 'calories' | 'foods' | 'settings' | 'history' | 'activity' | 'insights' | 'advanced' | 'lifting' | 'models' | 'review'
 
 export interface ViewContext {
   state: AppState
@@ -587,6 +587,17 @@ export interface InsightsPayload {
   }
   /** Which watch wrote the data (any date). Older servers leave it out. */
   sources?: { garmin: boolean; coros: boolean }
+}
+
+/** One food across a date range (GET /api/foods/eaten). */
+export interface EatenFoodCount {
+  name: string
+  /** Distinct days it was eaten on. */
+  days: number
+  /** Times it was logged. */
+  times: number
+  avgKcal: number
+  lastDay: DayString
 }
 
 export interface GarminImportResult {

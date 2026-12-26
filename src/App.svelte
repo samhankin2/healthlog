@@ -25,6 +25,7 @@
   import AdvancedInsights from './views/AdvancedInsights.svelte'
   import Lifting from './views/Lifting.svelte'
   import Models from './views/Models.svelte'
+  import YearReview from './views/YearReview.svelte'
 
   // `railOnly` tabs appear in the desktop side rail but not the mobile bottom
   // bar, which holds six buttons at most. Lifting is in the bar because it is
@@ -55,6 +56,7 @@
     advanced: 'Advanced insights',
     lifting: 'Lifting',
     models: 'AI model comparison',
+    review: 'Year in review',
   }
 
   let booting = $state(isAuthenticated())
@@ -192,7 +194,7 @@
         class="tab-button"
         type="button"
         data-tab={tab.id}
-        aria-current={current === tab.id || (tab.id === 'insights' && (current === 'advanced' || current === 'models')) || (!rail && tab.id === 'dashboard' && current === 'weight') ? 'page' : 'false'}
+        aria-current={current === tab.id || (tab.id === 'insights' && (current === 'advanced' || current === 'models' || current === 'review')) || (!rail && tab.id === 'dashboard' && current === 'weight') ? 'page' : 'false'}
         onclick={() => navigate(tab.id)}
       >
         <Icon name={tab.icon} size={22} />
@@ -281,6 +283,8 @@
           <Lifting />
         {:else if current === 'models'}
           <Models />
+        {:else if current === 'review'}
+          <YearReview />
         {/if}
       </main>
     </div>
@@ -293,6 +297,7 @@
 <style>
   .screen-title {
     color: var(--color-text-muted);
+    white-space: nowrap;
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
   }

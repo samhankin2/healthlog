@@ -23,6 +23,7 @@
     DEFAULT_RECORDS, RANGES, SPORTS, buildInsights, dayNum, fmtClockMin, fmtHM, fmtKm, fmtPaceSec, fmtRace, fmtRecord, fmtSigned, isNum,
     shiftDay, sportGroup, statusLabel, weekStart, type Finding, type RangeKey, type RecordView, type Vital,
   } from '../lib/insights'
+  import { currentReviewYear } from '../lib/yearReview'
   import type { InsightsPayload } from '../lib/types'
 
   const RANGE_KEY = 'healthlog.insights.range'
@@ -248,6 +249,14 @@
   const stressDays = $derived(Math.max(1, ins ? ins.stress.series.filter((p) => isNum(p.value)).length : 1))
 </script>
 
+{#snippet reviewLink()}
+  <button class="adv-link review-link" type="button" onclick={() => navigate('review')}>
+    <span class="adv-icon" aria-hidden="true"><Icon name="calendar" size={20} /></span>
+    <span class="adv-copy"><b>Your {currentReviewYear(todayDay)} in review</b><span>Every day of the year on one wheel, and the ones that stood out.</span></span>
+    <Icon name="chevron-right" size={20} />
+  </button>
+{/snippet}
+
 <div class="view view--insights">
   <header class="ins-head">
     <div>
@@ -276,6 +285,8 @@
       <GarminImportPanel hero onimported={load} />
       <p class="chart-note">Wear a COROS watch? Connect it in <button class="link-button" type="button" onclick={() => navigate('settings')}>Settings</button> instead.</p>
     {/if}
+    <!-- The review also covers food, weight and lifting, so it needs no watch. -->
+    {@render reviewLink()}
     <ul class="promise">
       <li><Icon name="heart" size={18} /><span><b>Recovery</b> from sleep, overnight HRV and resting heart rate (plus Body Battery on Garmin), against your own norm.</span></li>
       <li><Icon name="zap" size={18} /><span><b>Fitness</b>: VO₂ max, race predictions, training status and load.</span></li>
@@ -323,6 +334,7 @@
       </div>
     </section>
 
+    {@render reviewLink()}
     <button class="adv-link" type="button" onclick={() => navigate('advanced')}>
       <span class="adv-icon" aria-hidden="true"><Icon name="sparkles" size={20} /></span>
       <span class="adv-copy"><b>Advanced insights</b><span>Sport deep dives, pace at the same heart rate, training load, sleep debt, recovery and 10 more analyses.</span></span>
@@ -783,6 +795,13 @@
   .adv-link:hover { border-color: var(--color-accent); }
   .adv-icon { display: grid; width: 2.75rem; height: 2.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--radius-md); background: var(--color-accent); color: var(--color-on-accent); }
   .adv-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+  .review-link { position: relative; overflow: hidden; border-color: #24433a; background: radial-gradient(70% 180% at 8% 0%, rgb(123 216 187 / 38%), transparent 60%), radial-gradient(60% 200% at 100% 100%, rgb(167 157 245 / 36%), transparent 62%), #0b120f; color: #edf4ef; }
+  .review-link .adv-icon { background: #7bd8bb; color: #09261c; }
+  .review-link .adv-copy span { color: #b9c6be; }
+  @media (prefers-reduced-motion: no-preference) {
+    .review-link::after { position: absolute; inset: 0; background: linear-gradient(105deg, transparent 40%, rgb(255 255 255 / 22%) 50%, transparent 60%); content: ''; transform: translateX(-100%); animation: glint 5s ease-in-out 900ms infinite; pointer-events: none; }
+    @keyframes glint { 0% { transform: translateX(-100%); } 28%, 100% { transform: translateX(100%); } }
+  }
   .adv-copy b { font-size: var(--text-lg); letter-spacing: -0.01em; }
   .adv-copy span { color: var(--color-text-muted); font-size: var(--text-sm); }
 
