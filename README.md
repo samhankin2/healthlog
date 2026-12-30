@@ -104,6 +104,7 @@ src/                  frontend — Svelte 5 components, TypeScript, Chart.js
 server/               API — Node 24, zero runtime dependencies, node:sqlite
 public/               static files Vite copies into dist/ (api-config.js, icons, sw)
 deploy/               VPS bootstrap, systemd unit, Caddyfile, deploy script
+deploy/audiobooks/    optional: Audiobookshelf on the same box, for the Garmin watch
 .github/workflows/    pages.yml (frontend) and deploy.yml (API)
 qa/                   verification scripts
 ```

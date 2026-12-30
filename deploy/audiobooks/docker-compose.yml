@@ -1,0 +1,32 @@
+# Audiobookshelf: the audiobook library, chapter editor and progress store.
+# Started by setup.sh, which writes the .env next to this file.
+#
+# Only published on 127.0.0.1. Docker's port publishing bypasses ufw, so a bare
+# "13378:80" would be open to the internet; Caddy is the only public door.
+name: audiobooks
+
+services:
+  audiobookshelf:
+    # Pinned. 3.x is a new major release (Dec 2026); check that WatchShelf
+    # supports it before moving up.
+    image: advplyr/audiobookshelf:2.39.0
+    container_name: audiobookshelf
+    restart: unless-stopped
+    user: "${ABS_UID}:${ABS_GID}"
+    environment:
+      PORT: "13378"
+    ports:
+      - "127.0.0.1:13378:13378"
+    volumes:
+      - /srv/audiobooks:/audiobooks
+      - /var/lib/audiobookshelf/config:/config
+      - /var/lib/audiobookshelf/metadata:/metadata
+    # HealthLog shares this box and must win: cap memory, and yield the CPU
+    # when both are busy (merging a book into one M4B runs ffmpeg).
+    mem_limit: ${ABS_MEMORY:-768m}
+    cpu_shares: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
