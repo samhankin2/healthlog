@@ -1,6 +1,4 @@
 # Audiobookshelf: the audiobook library, chapter editor and progress store.
-# WatchShelf sidecar (optional, `setup.sh watchshelf`): cuts books into the small
-# pieces the Garmin app downloads.
 # Started by setup.sh, which writes the .env next to this file.
 #
 # Only published on 127.0.0.1. Docker's port publishing bypasses ufw, so a bare
@@ -9,7 +7,7 @@ name: audiobooks
 
 services:
   audiobookshelf:
-    # Pinned. 3.x is a new major release (Dec 2026); check that WatchShelf
+    # Pinned. 3.x is a new major release (Dec 2026); check that the watch app
     # supports it before moving up.
     image: advplyr/audiobookshelf:2.39.0
     container_name: audiobookshelf
@@ -26,39 +24,6 @@ services:
     # HealthLog shares this box and must win: cap memory, and yield the CPU
     # when both are busy (merging a book into one M4B runs ffmpeg).
     mem_limit: ${ABS_MEMORY:-768m}
-    cpu_shares: 256
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  watchshelf:
-    profiles: ["watchshelf"]
-    # Pinned to the sidecar released with watch app b50. Newer watch app
-    # builds can need a newer sidecar: check the store page's "What's new".
-    image: ghcr.io/jedibrooker/watchshelf:sha-dfab02e@sha256:6f9884c8d2810cce01ae4e34467a15df78235510a9b9e4848c8e07198da9424b
-    container_name: watchshelf
-    restart: unless-stopped
-    depends_on: [audiobookshelf]
-    user: "${ABS_UID}:${ABS_GID}"
-    environment:
-      ABS_URL: http://audiobookshelf:13378
-      BIND: 0.0.0.0
-      PORT: "8081"
-      SESSIONS_FILE: /data/sessions.json
-      # Speech at 64 kbps mono: a third less to download and store than the
-      # default 96, and Garmin gives music apps a fixed storage budget.
-      TRANSCODE_AUDIO_BITRATE_KBPS: ${WATCH_KBPS:-64}
-      # The watch gives up on a part after about 30 s, so encode quickly.
-      TRANSCODE_AAC_CODER: fast
-      TRANSCODE_CONCURRENCY: "2"
-    ports:
-      - "127.0.0.1:18081:8081"
-    volumes:
-      # Holds sign-in tokens: private directory.
-      - /var/lib/watchshelf:/data
-    mem_limit: 384m
     cpu_shares: 256
     logging:
       driver: json-file
