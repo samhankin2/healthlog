@@ -3,7 +3,8 @@
 # Audiobookshelf on the HealthLog VPS. Run as root on the box; safe to re-run.
 #
 #   sudo bash setup.sh --check          report memory, disk and Docker; change nothing
-#   sudo bash setup.sh                  install
+#   sudo bash setup.sh                  install Audiobookshelf
+#   sudo bash setup.sh watchshelf       then add the WatchShelf sidecar for the watch
 #   sudo bash setup.sh site NAME PORT   publish https://NAME.<ip>.sslip.io -> 127.0.0.1:PORT
 #
 # What it does:
@@ -18,7 +19,7 @@
 # Never touches /opt/healthlog, /var/lib/healthlog or the healthlog service.
 #
 # Environment: PUBLIC_IP (default: read from the live Caddyfile), ABS_MEMORY
-# (default 768m).
+# (default 768m), WATCH_KBPS (default 64). The last two are remembered.
 #
 set -euo pipefail
 umask 022
@@ -29,6 +30,8 @@ BOOKS_DIR="/srv/audiobooks"
 STATE_DIR="/var/lib/audiobookshelf"
 OWNER="ubuntu"
 PORT="13378"
+WATCH_DIR="/var/lib/watchshelf"
+WATCH_PORT="18081"
 ABS="http://127.0.0.1:${PORT}"
 CADDYFILE="/etc/caddy/Caddyfile"
 MIN_DISK_MB=3000
@@ -85,6 +88,7 @@ ${host} {
 		X-Content-Type-Options "nosniff"
 		-Server
 	}
+	# No access log on purpose: WatchShelf puts sign-in tokens in its URLs.
 	reverse_proxy 127.0.0.1:${port}
 }
 SITE
@@ -111,6 +115,39 @@ SITE
 if [ "${1:-}" = "site" ]; then
   [ "$#" -eq 3 ] || die "usage: setup.sh site NAME PORT"
   add_site "$2" "$3"
+  exit 0
+fi
+
+# --- WatchShelf sidecar -----------------------------------------------------
+env_get() { sed -n "s/^$1=//p" "$STACK_DIR/.env" 2>/dev/null | head -n 1; }
+# Keeps earlier choices (and an installed sidecar) when the script is re-run.
+write_env() {
+  local memory kbps profiles
+  memory="${ABS_MEMORY:-$(env_get ABS_MEMORY)}"
+  kbps="${WATCH_KBPS:-$(env_get WATCH_KBPS)}"
+  profiles="${1:-$(env_get COMPOSE_PROFILES)}"
+  [[ "${kbps:-64}" =~ ^[0-9]+$ ]] || die "WATCH_KBPS must be a number"
+  printf 'ABS_UID=%s\nABS_GID=%s\nABS_MEMORY=%s\nWATCH_KBPS=%s\nCOMPOSE_PROFILES=%s\n' \
+    "$(id -u "$OWNER")" "$(id -g "$OWNER")" "${memory:-768m}" "${kbps:-64}" "$profiles" > "$STACK_DIR/.env.new"
+  mv -f "$STACK_DIR/.env.new" "$STACK_DIR/.env"
+}
+copy_stack() {
+  [ "$HERE" = "$STACK_DIR" ] || install -m 0644 "$HERE/docker-compose.yml" "$STACK_DIR/docker-compose.yml"
+}
+
+if [ "${1:-}" = "watchshelf" ]; then
+  [ -f "$STACK_DIR/.env" ] && ok "$ABS/healthcheck" || die "install Audiobookshelf first: sudo bash $0"
+  ok "http://127.0.0.1:${WATCH_PORT}/health" || ! port_open "$WATCH_PORT" || die "port $WATCH_PORT is used by something else"
+  install -d -m 0700 -o "$OWNER" -g "$(id -g "$OWNER")" "$WATCH_DIR"
+  copy_stack
+  write_env watchshelf
+  docker compose --project-directory "$STACK_DIR" up -d
+  for _ in $(seq 1 30); do ok "http://127.0.0.1:${WATCH_PORT}/health" && break; sleep 1; done
+  ok "http://127.0.0.1:${WATCH_PORT}/health" || die "WatchShelf did not start - check: docker logs watchshelf"
+  add_site watchshelf "$WATCH_PORT"
+  echo
+  echo "Done. In the watch app's settings on your phone, WatchShelf URL is:"
+  echo "  https://watchshelf.$(public_ip).sslip.io"
   exit 0
 fi
 
@@ -160,8 +197,8 @@ uid="$(id -u "$OWNER")"; gid="$(id -g "$OWNER")"
 install -d -m 0755 -o "$uid" -g "$gid" "$BOOKS_DIR"
 install -d -m 0750 -o "$uid" -g "$gid" "$STATE_DIR" "$STATE_DIR/config" "$STATE_DIR/metadata"
 install -d -m 0755 "$STACK_DIR"
-[ "$HERE" = "$STACK_DIR" ] || install -m 0644 "$HERE/docker-compose.yml" "$STACK_DIR/docker-compose.yml"
-printf 'ABS_UID=%s\nABS_GID=%s\nABS_MEMORY=%s\n' "$uid" "$gid" "${ABS_MEMORY:-768m}" > "$STACK_DIR/.env"
+copy_stack
+write_env
 docker compose --project-directory "$STACK_DIR" up -d
 
 for _ in $(seq 1 60); do ok "$ABS/healthcheck" && break; sleep 1; done
