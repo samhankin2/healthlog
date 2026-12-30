@@ -1,24 +1,26 @@
 #!/bin/bash
 #
-# Audiobookshelf on the HealthLog VPS. Run as root on the box; safe to re-run.
+# Audiobookshelf and its watch add-on on the HealthLog VPS. Run as root on the
+# box; safe to re-run, which is also how to update.
 #
 #   sudo bash setup.sh --check          report memory, disk and Docker; change nothing
-#   sudo bash setup.sh                  install Audiobookshelf
+#   sudo bash setup.sh                  install, or update
 #   sudo bash setup.sh site NAME PORT   publish https://NAME.<ip>.sslip.io -> 127.0.0.1:PORT
 #
 # What it does:
-#   1. checks memory, disk and that port 13378 is free
+#   1. checks memory, disk and that ports 13378 and 18081 are free
 #   2. installs Docker from Ubuntu's own packages if it is missing
-#   3. starts Audiobookshelf on 127.0.0.1 only
+#   3. starts Audiobookshelf and the watch add-on on 127.0.0.1 only
 #   4. creates your admin account and the library BEFORE the site is public:
 #      a fresh Audiobookshelf lets the first visitor claim the admin account
-#   5. adds books.<ip>.sslip.io to the live Caddyfile. The other sites in it are
-#      kept; the old file is put back if Caddy or HealthLog stops answering
+#   5. adds books.<ip>.sslip.io and watch.<ip>.sslip.io to the live Caddyfile. The
+#      other sites in it are kept; the old file is put back if Caddy or HealthLog stops answering
 #
 # Never touches /opt/healthlog, /var/lib/healthlog or the healthlog service.
 #
 # Environment: PUBLIC_IP (default: read from the live Caddyfile), ABS_MEMORY
-# (default 768m, remembered).
+# (default 768m) and WATCH_AUDIO (auto, m4a or mp3; default auto). The last two
+# are remembered.
 #
 set -euo pipefail
 umask 022
@@ -29,13 +31,18 @@ BOOKS_DIR="/srv/audiobooks"
 STATE_DIR="/var/lib/audiobookshelf"
 OWNER="ubuntu"
 PORT="13378"
+WATCH_DIR="/var/lib/audiobooks-watch"
+WATCH_PORT="18081"
 ABS="http://127.0.0.1:${PORT}"
+WATCH="http://127.0.0.1:${WATCH_PORT}"
 CADDYFILE="/etc/caddy/Caddyfile"
 MIN_DISK_MB=3000
 MIN_MEM_MB=400
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+# Our own container on that port, healthy or not: re-running must be able to fix it.
+ours() { [ -n "$(docker ps -q --filter "name=^$1\$" 2>/dev/null)" ]; }
 ok() { curl -fsS --max-time 5 -o /dev/null "$1" 2>/dev/null; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo bash $0"
@@ -115,12 +122,15 @@ if [ "${1:-}" = "site" ]; then
   exit 0
 fi
 
-# Keeps an earlier memory choice when the script is re-run.
+# Keeps earlier choices when the script is re-run.
+env_get() { [ ! -f "$STACK_DIR/.env" ] || sed -n "s/^$1=//p" "$STACK_DIR/.env" | head -n 1; }
 write_env() {
-  local memory
-  memory="${ABS_MEMORY:-$(sed -n 's/^ABS_MEMORY=//p' "$STACK_DIR/.env" 2>/dev/null | head -n 1)}"
-  printf 'ABS_UID=%s\nABS_GID=%s\nABS_MEMORY=%s\n' \
-    "$(id -u "$OWNER")" "$(id -g "$OWNER")" "${memory:-768m}" > "$STACK_DIR/.env.new"
+  local memory audio
+  memory="${ABS_MEMORY:-$(env_get ABS_MEMORY)}"
+  audio="${WATCH_AUDIO:-$(env_get WATCH_AUDIO)}"
+  [[ "${audio:-auto}" =~ ^(auto|m4a|mp3)$ ]] || die "WATCH_AUDIO must be auto, m4a or mp3"
+  printf 'ABS_UID=%s\nABS_GID=%s\nABS_MEMORY=%s\nWATCH_AUDIO=%s\n' \
+    "$(id -u "$OWNER")" "$(id -g "$OWNER")" "${memory:-768m}" "${audio:-auto}" > "$STACK_DIR/.env.new"
   mv -f "$STACK_DIR/.env.new" "$STACK_DIR/.env"
 }
 
@@ -137,8 +147,12 @@ if command -v docker >/dev/null 2>&1; then echo "docker    installed"; else echo
 problems=0
 [ "$mem_mb" -ge "$MIN_MEM_MB" ] || { echo "NOT ENOUGH MEMORY - this could slow HealthLog down" >&2; problems=1; }
 [ "$disk_mb" -ge "$MIN_DISK_MB" ] || { echo "NOT ENOUGH DISK" >&2; problems=1; }
-if ! ok "$ABS/healthcheck" && port_open "$PORT"; then
+if ! ours audiobookshelf && port_open "$PORT"; then
   echo "PORT $PORT is used by something else" >&2
+  problems=1
+fi
+if ! ours audiobooks-watch && port_open "$WATCH_PORT"; then
+  echo "PORT $WATCH_PORT is used by something else" >&2
   problems=1
 fi
 
@@ -169,13 +183,18 @@ uid="$(id -u "$OWNER")"; gid="$(id -g "$OWNER")"
 # The library is owned by ubuntu so scp works; state is private.
 install -d -m 0755 -o "$uid" -g "$gid" "$BOOKS_DIR"
 install -d -m 0750 -o "$uid" -g "$gid" "$STATE_DIR" "$STATE_DIR/config" "$STATE_DIR/metadata"
+install -d -m 0750 -o "$uid" -g "$gid" "$WATCH_DIR"
 install -d -m 0755 "$STACK_DIR"
-[ "$HERE" = "$STACK_DIR" ] || install -m 0644 "$HERE/docker-compose.yml" "$STACK_DIR/docker-compose.yml"
+[ "$HERE" = "$STACK_DIR" ] || install -m 0644 "$HERE/docker-compose.yml" "$HERE/watch.mjs" "$STACK_DIR/"
 write_env
 docker compose --project-directory "$STACK_DIR" up -d
+# A changed watch.mjs alone would not restart it.
+docker compose --project-directory "$STACK_DIR" up -d --no-deps --force-recreate audiobooks-watch
 
 for _ in $(seq 1 60); do ok "$ABS/healthcheck" && break; sleep 1; done
 ok "$ABS/healthcheck" || die "Audiobookshelf did not start - check: docker logs audiobookshelf"
+for _ in $(seq 1 20); do ok "$WATCH/health" && break; sleep 1; done
+ok "$WATCH/health" || die "the watch add-on did not start - check: docker logs audiobooks-watch"
 
 # --- 4. Account and library, while still private ----------------------------
 # JSON goes over stdin, so the password never appears in a process list.
@@ -206,9 +225,13 @@ u,p=sys.stdin.buffer.read().decode().split("\0"); print(json.dumps({"username":u
   unset creds
   [ -n "$token" ] || die "the new account could not sign in"
   printf 'header = "Authorization: Bearer %s"\n' "$token" \
-    | curl -fsS -K - -o /dev/null -H 'content-type: application/json' \
+    | curl -fsS -K - -H 'content-type: application/json' \
         -d '{"name":"Audiobooks","mediaType":"book","icon":"audiobookshelf","provider":"audible.uk","folders":[{"fullPath":"/audiobooks"}]}' \
-        "$ABS/api/libraries" || die "could not create the library"
+        "$ABS/api/libraries" > "$STACK_DIR/.library" || die "could not create the library"
+  # Picks up books left by an earlier install; new ones are noticed by themselves.
+  printf 'header = "Authorization: Bearer %s"\n' "$token" \
+    | curl -fsS -K - -o /dev/null -X POST "$ABS/api/libraries/$(json id < "$STACK_DIR/.library")/scan" || true
+  rm -f "$STACK_DIR/.library"
   unset token
   echo "account and library created"
 fi
@@ -217,7 +240,10 @@ fi
 # --- 5. HTTPS ---------------------------------------------------------------
 echo "== https =="
 add_site books "$PORT"
+add_site watch "$WATCH_PORT"
 
 echo
-echo "Done: https://books.$(public_ip).sslip.io (the certificate can take a minute)"
+echo "Done. The certificates can take a minute."
+echo "  Library, for the browser and phone:       https://books.$(public_ip).sslip.io"
+echo "  Watch app, for both 'server' and 'proxy': https://watch.$(public_ip).sslip.io"
 echo "Books go in ${BOOKS_DIR}/<Author>/<Title>/ or through Upload on the site."
