@@ -170,8 +170,9 @@ public_ip >/dev/null
 echo "== docker =="
 if ! command -v docker >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y
-  apt-get install -y docker.io docker-compose-v2
+  # </dev/null: the account answers may be waiting on stdin.
+  apt-get update -y </dev/null
+  apt-get install -y docker.io docker-compose-v2 </dev/null
 fi
 docker compose version >/dev/null 2>&1 || die "Docker is here without Compose - install docker-compose-v2 (or docker-compose-plugin)"
 systemctl enable --now docker >/dev/null 2>&1 || true
