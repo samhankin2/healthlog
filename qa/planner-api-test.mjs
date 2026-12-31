@@ -157,7 +157,33 @@ async function run() {
   eq('relink: Chloe is alone in it', chloeAfter?.members.map((m) => m.name), ['Chloe'])
   ok('relink: the dish stayed with Chloe', dishHousehold(curry).includes(chloeSolo.id))
 
+  await runMerge()
+
   await runMeals({ sam, chloe, alex })
+}
+
+/* ---------- two people who both used everything, then link: nothing is lost ---------- */
+async function runMerge() {
+  const dana = await makeUser('dana@example.com', 'Dana')
+  const evan = await makeUser('evan@example.com', 'Evan')
+  addDish((await household(evan)).id, 'Evan stew') // more dishes: his household is the one kept
+  await api('POST', '/api/planner/plans', { token: dana, body: { start: '2027-03-01', nights: 7 } })
+  await api('POST', '/api/planner/shopping/items', { token: dana, body: { week: '2027-03-01', name: 'leeks' } })
+  await api('POST', '/api/planner/plans', { token: evan, body: { start: '2027-03-05', nights: 7 } })
+  await api('PUT', '/api/laneway/settings', { token: dana, body: { mealSync: false } })
+  const from = (await household(dana)).id
+  const sql = (text) => cli('sql', text, '--write', '--json')
+  sql(`INSERT INTO want_list (id, household_id, body) VALUES ('want-merge', '${from}', 'ramen')`)
+  sql(`INSERT INTO want_chat (id, household_id, want_id, role, body) VALUES ('chat-merge', '${from}', 'want-merge', 'me', 'from scratch?')`)
+
+  await link(dana, 'evan@example.com')
+  await link(evan, 'dana@example.com')
+  const to = (await household(dana)).id
+  ok('merge: Dana moves into Evan\'s household', to !== from && to === (await household(evan)).id)
+  eq('merge: both meal plans kept, the first ends before the second', (await api('GET', '/api/planner/plans', { token: evan })).json?.plans?.map((p) => [p.start, p.end]), [['2027-03-05', '2027-03-11'], ['2027-03-01', '2027-03-04']])
+  eq('merge: the shopping list ends with its plan', (await api('GET', '/api/planner/shopping?week=2027-03-01', { token: evan })).json?.to, '2027-03-04')
+  const n = JSON.parse(cli('sql', `SELECT (SELECT COUNT(*) FROM want_chat WHERE household_id = '${to}') AS chat, (SELECT meal_sync FROM lw_settings WHERE household_id = '${to}') AS sync`, '--json').stdout)
+  eq('merge: want chat and Laneway settings kept', n, [{ chat: 1, sync: 0 }])
 }
 
 /* ---------- meals, import, ratings, tags, notes ---------- */
@@ -351,15 +377,6 @@ async function runWeek({ sam, chloe, alex }) {
   const beef = cabbage.options.find((o) => o.name === 'Beef')
   const chinese = cabbage.options.find((o) => o.name === 'Chinese')
 
-  // Week start setting
-  let r = await api('GET', '/api/planner/household', { token: sam })
-  eq('week start: Monday by default', r.json?.household?.weekStartDay, 0)
-  r = await api('PUT', '/api/planner/household', { token: chloe, body: { weekStartDay: 5 } })
-  eq('week start: changed to Saturday', r.json?.household?.weekStartDay, 5)
-  eq('week start: shared with the partner', (await api('GET', '/api/planner/household', { token: sam })).json?.household?.weekStartDay, 5)
-  eq('week start: 7 rejected', (await api('PUT', '/api/planner/household', { token: sam, body: { weekStartDay: 7 } })).status, 400)
-  await api('PUT', '/api/planner/household', { token: sam, body: { weekStartDay: 0 } })
-
   // Meal plans: start one any night; the next ends the last
   {
     eq('plans: none to begin with', (await api('GET', '/api/planner/plans', { token: sam })).json?.plans, [])
@@ -382,20 +399,8 @@ async function runWeek({ sam, chloe, alex }) {
     eq('plans: another household cannot change ours', (await api('PUT', `/api/planner/plans/${first}`, { token: alex, body: { nights: 3 } })).status, 404)
   }
 
-  // One week starting on another day
-  eq('week starts: none to begin with', (await api('GET', '/api/planner/household', { token: sam })).json?.household?.weekStarts, [])
-  await api('POST', '/api/planner/shopping/items', { token: sam, body: { week: '2027-06-07', name: 'limes' } })
-  r = await api('PUT', '/api/planner/week-starts', { token: chloe, body: { date: '2027-06-10' } })
-  eq('week starts: Thursday added, shared', [r.status, (await api('GET', '/api/planner/household', { token: sam })).json?.household?.weekStarts], [200, ['2027-06-10']])
-  r = await api('PUT', '/api/planner/week-starts', { token: sam, body: { date: '2027-06-11', replaces: '2027-06-10' } })
-  eq('week starts: moved to Friday', r.json?.household?.weekStarts, ['2027-06-11'])
-  r = await api('PUT', '/api/planner/week-starts', { token: sam, body: { date: '2027-06-08', replaces: '2027-06-07' } })
-  eq('week starts: a list moves with its week', (await api('GET', '/api/planner/shopping?week=2027-06-08', { token: sam })).json?.items?.map((i) => i.name), ['limes'])
-  eq('week starts: bad date rejected', (await api('PUT', '/api/planner/week-starts', { token: sam, body: { date: 'thursday' } })).status, 400)
-  eq('week starts: other households unaffected', (await api('GET', '/api/planner/household', { token: alex })).json?.household?.weekStarts, [])
-
   // Slots
-  r = await api('PUT', `/api/planner/slots/${MON}`, { token: sam, body: { dishId: cabbage.id, optionIds: [korean.id, beef.id], raw: 'korean cabbage' } })
+  let r = await api('PUT', `/api/planner/slots/${MON}`, { token: sam, body: { dishId: cabbage.id, optionIds: [korean.id, beef.id], raw: 'korean cabbage' } })
   eq('slot: set a meal with options', r.status, 200)
   eq('slot: options saved', r.json?.entry?.optionIds, [korean.id, beef.id].sort())
   eq('slot: status planned', r.json?.entry?.status, 'planned')

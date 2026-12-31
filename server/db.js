@@ -587,14 +587,6 @@ CREATE TABLE IF NOT EXISTS meal_plans (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS meal_plans_start ON meal_plans (household_id, start_date);
 
--- Weeks that start on a different day: each date starts a run of weeks until the next one.
-CREATE TABLE IF NOT EXISTS week_starts (
-  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
-  date         TEXT NOT NULL,                   -- YYYY-MM-DD
-  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
-  PRIMARY KEY (household_id, date)
-);
-
 -- Shopping (M5): one list per week, items in shop order, remembered sections and per-meal usuals.
 CREATE TABLE IF NOT EXISTS shopping_lists (
   id           TEXT PRIMARY KEY,
@@ -969,7 +961,6 @@ export function migrate(db) {
   addColumns(db, 'dishes', { suggested_tags: "TEXT NOT NULL DEFAULT '[]'" }) // tag chips offered, not yet accepted
   addColumns(db, 'dishes', { family: 'TEXT' }) // a section of related meals, e.g. "Pulled pork"
   addColumns(db, 'plan_entries', { updated_at: 'TEXT' })
-  addColumns(db, 'households', { week_start_day: 'INTEGER NOT NULL DEFAULT 0' }) // 0 = Monday
   addColumns(db, 'shopping_lists', { ends_on: 'TEXT' }) // the last night it shops for (null: six days after week_start)
   // M3 review: facts about a cook, and freezer nights
   addColumns(db, 'plan_entries', {

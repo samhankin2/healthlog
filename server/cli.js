@@ -7,7 +7,7 @@
  *   node server/cli.js sql "SELECT * FROM meals LIMIT 5"
  *   node server/cli.js sql -                          read the query from stdin
  *   node server/cli.js sql                            interactive prompt (when stdin is a TTY)
- *   node server/cli.js backup [list]
+ *   node server/cli.js backup [list | --label <why>]
  *   node server/cli.js garmin login --email <healthlog email>   one-time interactive Garmin login
  *   node server/cli.js garmin sync --email <email> [--days N]  sync now (saved tokens only)
  *   node server/cli.js garmin status
@@ -81,7 +81,7 @@ function usage() {
     '  node server/cli.js sql "<query>" [--json] [--wide] [--write]',
     '  node server/cli.js sql -                          read the query from stdin',
     '  node server/cli.js sql                            interactive prompt (.tables, .schema, .quit)',
-    '  node server/cli.js backup                         take a snapshot now',
+    '  node server/cli.js backup [--label <why>]         take a snapshot now',
     '  node server/cli.js backup list                    list snapshots',
     '  node server/cli.js garmin login --email <email>   one-time interactive Garmin login (MFA ok)',
     '  node server/cli.js garmin sync --email <email> [--days N]   sync now with saved tokens',
@@ -418,12 +418,12 @@ async function cmdSql(args) {
 /* backup                                                              */
 /* ------------------------------------------------------------------ */
 
-function cmdBackup(action) {
+function cmdBackup(action, args) {
   if (action === 'list') {
     printTable(listBackups().map((b) => ({ file: b.file, size: bytes(b.bytes), taken: b.mtime.toISOString() })))
     return
   }
-  const made = backupNow(getDb(), { label: 'manual' })
+  const made = backupNow(getDb(), { label: typeof args.label === 'string' ? args.label : 'manual' })
   console.log(`${made.path} (${bytes(made.bytes)})`)
 }
 
@@ -704,7 +704,7 @@ async function main() {
   if (group === 'stats') return cmdStats(args)
   if (group === 'users') return cmdUsers()
   if (group === 'sql') return cmdSql(args)
-  if (group === 'backup') return cmdBackup(action)
+  if (group === 'backup') return cmdBackup(action, args)
   if (group === 'garmin') return cmdGarmin(action, args)
   if (group === 'coros') return cmdCoros(action, args)
   if (group === 'bench') return cmdBench(action, args)

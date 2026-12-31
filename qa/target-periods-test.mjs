@@ -139,6 +139,7 @@ try {
   console.log(`FAIL  crashed — ${err.stack}`)
 } finally {
   server.kill()
+  if (server.exitCode === null && server.signalCode === null) await new Promise((r) => server.once('exit', r)) // Windows holds the database until then
   fs.rmSync(dataDir, { recursive: true, force: true })
 }
 console.log(`\n${pass} passed, ${fail} failed`)

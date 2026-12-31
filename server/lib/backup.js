@@ -1,13 +1,15 @@
 /**
  * SQLite backups: consistent snapshots taken with `VACUUM INTO`, which is safe
  * while the server is running (WAL mode). Files land in $DATA_DIR/backups and
- * the oldest are pruned beyond BACKUP_KEEP (default 14).
+ * the oldest are pruned beyond BACKUP_KEEP (default 14). Daily snapshots and
+ * labelled ones (before a deploy, before a write, by hand) are counted apart,
+ * so a busy day of deploys never pushes the daily history out.
  *
  * The server calls scheduleBackups() on boot: it takes a snapshot when the
- * newest one is older than BACKUP_INTERVAL_HOURS (default 24) and re-checks
+ * newest daily is older than BACKUP_INTERVAL_HOURS (default 24) and re-checks
  * every hour. BACKUPS=off disables it. These are on the same disk as the
  * database — they protect against bad writes and bugs, not against losing the
- * box; pull one down with `scripts/hl backup pull` for that.
+ * box; `scripts/hl backup daily` keeps copies off it for that.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,6 +26,9 @@ function keepCount() {
   const n = Number(process.env.BACKUP_KEEP)
   return Number.isInteger(n) && n > 0 ? n : 14
 }
+
+/** Taken by the schedule: `healthlog-<stamp>.db`, no label. */
+const isDaily = (b) => /^healthlog-\d{8}T\d{6}Z\.db$/.test(b.file)
 
 /** Backups, newest first: [{ file, path, bytes, mtime }]. */
 export function listBackups() {
@@ -63,8 +68,9 @@ export function backupNow(db, { label = '' } = {}) {
 }
 
 function prune() {
-  for (const old of listBackups().slice(keepCount())) {
-    fs.rmSync(old.path, { force: true })
+  const all = listBackups()
+  for (const group of [all.filter(isDaily), all.filter((b) => !isDaily(b))]) {
+    for (const old of group.slice(keepCount())) fs.rmSync(old.path, { force: true })
   }
 }
 
@@ -76,7 +82,7 @@ export function scheduleBackups(db) {
   const hours = Number(process.env.BACKUP_INTERVAL_HOURS) > 0 ? Number(process.env.BACKUP_INTERVAL_HOURS) : 24
   const tick = () => {
     try {
-      const newest = listBackups()[0]
+      const newest = listBackups().find(isDaily)
       if (newest && Date.now() - newest.mtime.getTime() < hours * 3600_000) return
       const made = backupNow(db)
       console.log(`[healthlog] backup written: ${made.file} (${made.bytes} bytes)`)

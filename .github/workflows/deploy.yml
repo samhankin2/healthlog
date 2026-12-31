@@ -1,6 +1,6 @@
 name: Deploy API to the VPS
 
-# SSH to the Oracle VPS and run /usr/local/bin/healthlog-deploy, which pulls
+# Tests first (test.yml). Then SSH to the Oracle VPS and run /usr/local/bin/healthlog-deploy, which pulls
 # main, restarts the systemd service, health-checks it and rolls back on
 # failure. This workflow then re-checks the PUBLIC URL, so a bad deploy is a red
 # X on the commit and never reaches users.
@@ -19,6 +19,7 @@ on:
       - "sync/**"
       - "package.json"
       - ".github/workflows/deploy.yml"
+      - ".github/workflows/test.yml"
   workflow_dispatch:
 
 concurrency:
@@ -29,8 +30,12 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   deploy:
     name: Deploy to the VPS
+    needs: test
     runs-on: ubuntu-latest
     environment: production
     steps:

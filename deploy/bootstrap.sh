@@ -231,17 +231,20 @@ else
     TEMPLATE="$APP_DIR/deploy/Caddyfile"
   fi
 
-  # Shared box: if the live Caddyfile serves any other site, never overwrite it
-  # (that would silently take the other app offline). Edit it by hand instead.
+  # Other projects on the box keep their sites here, one file each.
+  mkdir -p /etc/caddy/sites
+
+  # If the live Caddyfile itself serves another site, never overwrite it (that
+  # would silently take that app offline). Move the site to sites/ first.
   OTHER_SITES=""
   if [ -f /etc/caddy/Caddyfile ]; then
-    OTHER_SITES="$(grep -E '^[^#[:space:]{][^{]*\{[[:space:]]*$' /etc/caddy/Caddyfile | grep -v "^${APP_NAME}\." || true)"
+    OTHER_SITES="$(grep -E '^[^#[:space:]{][^{]*\{[[:space:]]*$' /etc/caddy/Caddyfile | grep -vE "^(${APP_NAME}\.|\(${APP_NAME}_|${PUBLIC_IP//./\\.} )" || true)"
   fi
 
   if [ -n "$OTHER_SITES" ]; then
     echo "WARNING: /etc/caddy/Caddyfile also serves other sites - leaving it alone:" >&2
     echo "$OTHER_SITES" >&2
-    echo "         Merge deploy/Caddyfile changes into it by hand, then: systemctl restart caddy" >&2
+    echo "         Move each to /etc/caddy/sites/<name>.caddy, then re-run this script" >&2
   elif [ -f "$TEMPLATE" ]; then
     TMP_CADDY="$(mktemp)"
     sed "s/__PUBLIC_IP__/${PUBLIC_IP}/g" "$TEMPLATE" > "$TMP_CADDY"
@@ -303,6 +306,13 @@ if [ -f "$SCRIPT_DIR/harden.sh" ]; then
   bash "$SCRIPT_DIR/harden.sh" || echo "WARNING: harden.sh failed - see above" >&2
 elif [ -f "$APP_DIR/deploy/harden.sh" ]; then
   bash "$APP_DIR/deploy/harden.sh" || echo "WARNING: harden.sh failed - see above" >&2
+fi
+
+# ---------------------------------------------------------------------------
+# 7c. Swap
+# ---------------------------------------------------------------------------
+if [ -f "$APP_DIR/deploy/swap.sh" ]; then
+  bash "$APP_DIR/deploy/swap.sh" || echo "WARNING: swap.sh failed - see above" >&2
 fi
 
 # ---------------------------------------------------------------------------

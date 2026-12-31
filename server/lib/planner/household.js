@@ -16,10 +16,21 @@
 import { randomUUID } from 'node:crypto'
 import { withTx } from '../../db.js'
 import { linkedPartner, partnerLink, shortName } from '../partners.js'
+import { trimOverlaps } from './plans.js'
 
-/** Tables carrying `household_id`, moved together when two households merge (Laneway's too). */
-const HOUSEHOLD_TABLES = ['dishes', 'dish_aliases', 'plan_entries', 'dish_ratings', 'dish_hidden_options', 'planner_notes', 'reviews', 'freezer_items', 'planner_photos', 'suggestion_snoozes', 'shopping_lists', 'item_sections', 'dish_usual_items', 'want_list', 'lunch_flavours', 'lunch_notes', 'lunch_entries',
-  'lw_places', 'lw_sits', 'lw_plans', 'lw_ideas', 'lw_votes', 'lw_accounts']
+/**
+ * Every table with a `household_id`, Laneway's too. Read from the database, not
+ * listed by hand: a table missing from a list is deleted by the merge.
+ */
+function householdTables(db) {
+  return db
+    .prepare(
+      `SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+        WHERE m.type = 'table' AND c.name = 'household_id' ORDER BY m.name`,
+    )
+    .all()
+    .map((r) => r.name)
+}
 
 function householdOf(db, userId) {
   return db.prepare('SELECT household_id FROM household_members WHERE user_id = ?').get(userId)?.household_id ?? null
@@ -61,11 +72,11 @@ function dishCount(db, householdId) {
 
 /** Move everything from `fromId` into `toId`, then delete `fromId`. */
 export function mergeHouseholds(db, fromId, toId) {
-  for (const table of HOUSEHOLD_TABLES) {
+  for (const table of householdTables(db)) {
     // OR IGNORE: an alias both households used stays with the surviving one.
-    db.prepare(`UPDATE OR IGNORE ${table} SET household_id = ? WHERE household_id = ?`).run(toId, fromId)
+    db.prepare(`UPDATE OR IGNORE "${table}" SET household_id = ? WHERE household_id = ?`).run(toId, fromId)
   }
-  db.prepare('UPDATE household_members SET household_id = ? WHERE household_id = ?').run(toId, fromId)
+  trimOverlaps(db, toId)
   db.prepare('DELETE FROM households WHERE id = ?').run(fromId) // cascades any leftovers
 }
 
@@ -121,11 +132,8 @@ export function householdPayload(db, user, householdId) {
     )
     .all(householdId)
   const link = partnerLink(db, user.id)
-  const week = db.prepare('SELECT week_start_day FROM households WHERE id = ?').get(householdId)
   return {
     id: householdId,
-    weekStartDay: week?.week_start_day ?? 0,
-    weekStarts: db.prepare('SELECT date FROM week_starts WHERE household_id = ? ORDER BY date').all(householdId).map((r) => r.date),
     members: rows.map((u) => ({ id: u.id, name: shortName(u), me: u.id === user.id })),
     partner: link ? { status: link.linked ? 'linked' : 'pending', email: link.email } : null,
   }

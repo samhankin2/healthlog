@@ -45,7 +45,8 @@ Two products in one app:
   sslip.io name second (`https://<ip>,https://healthlog.<ip>.sslip.io`), and
   the app fails over between them (§8). Caddy serves both; the IP has a
   short-lived Let's Encrypt IP certificate and `default_sni` set to the IP,
-  because browsers send no SNI to a bare IP. Every origin in the list must also
+  because browsers send no SNI to a bare IP (`deploy/Caddyfile` is the live
+  file; other projects on the box have their own in `/etc/caddy/sites/`). Every origin in the list must also
   be in the CSP `connect-src` in `index.html`.
 - Asset paths inside the frontend must be **relative** (`app.js`, not `/app.js`)
   because Pages serves a project site from a sub-path.
@@ -89,7 +90,7 @@ healthlog/
     lib/http.js         json helpers, body parsing
     cli.js              admin CLI (create invite codes)
   deploy/               VPS provisioning + deploy script + systemd unit + Caddyfile
-  .github/workflows/    pages.yml, deploy.yml
+  .github/workflows/    test.yml (runs first), pages.yml, deploy.yml
   qa/                   verification scripts (smoke, api tests, browser checks)
 ```
 
@@ -449,7 +450,6 @@ access token itself is a `sessions` row with `user_agent` `mcp:<client name>`
   - `POST /api/coros/connect`: 10 attempts / 15 min per user (each one opens
     a sign-in at COROS).
   - `POST /api/client-log`: 30 uploads / 15 min per IP.
-  - `POST /api/xmas`: 200 writes / 5 min per IP.
   - every `/api/*` request except health: 600 / 5 min per IP. Direct loopback
     calls without `X-Forwarded-For` are not counted.
   - `RATE_LIMIT=off` disables them (local experiments only).
@@ -1123,7 +1123,7 @@ site, same origin as this one, so CORS needs no change). It signs in with a
 HealthLog account; the token key in `localStorage` is shared, so being signed
 in to one signs you in to the other.
 ```
-GET    /api/planner/household       -> 200 { ok:true, household:{ id, weekStartDay, members:[{id,name,me}],
+GET    /api/planner/household       -> 200 { ok:true, household:{ id, members:[{id,name,me}],
                                                 partner:{status:'linked'|'pending',email}|null } }
 GET    /api/planner/meals           -> 200 { ok:true, meals:[{ id, name, family, tags[], suggestedTags[], effort,
                                                 tips, link, neverSuggest, aliases[], options:[{id,axis,name}],
@@ -1138,7 +1138,6 @@ PUT    /api/planner/ratings { dishId, optionId?, ratedAs:'both'|'me'|<member id>
                                     -> 200 { ok:true, rating|null }  # all empty deletes; 404 foreign meal/option;
                                                                      # want 400 (it's a want-to-make line now)
 POST   /api/planner/meals/:id/notes { body } -> 201 { ok:true, note }   # 1–2000 chars
-PUT    /api/planner/household { weekStartDay: 0..6 }  -> 200 { ok:true, household }  # 0 = Monday (default)
 POST   /api/planner/meals { name }  -> 201 { ok:true, created:true, meal }   # 200 + created:false when the
                                        # name or an alias already means a meal
 POST   /api/planner/meals/:id/aliases { alias } -> 200 { ok:true, alias }   # latest correction wins
@@ -1159,11 +1158,6 @@ GET    /api/planner/shopping/lists        -> 200 { ok:true, lists:[{ from, to }]
 PUT    /api/planner/shopping/range { week, to } -> 200 { ok:true, ...shopping payload }   # the nights a list
                                        # shops for (1–21); makes the list if needed. The payload's `to` is its
                                        # last night (default week + 6)
-PUT    /api/planner/week-starts { date, replaces? }   # (unused by the app since the rolling plan) -> 200 { ok:true, household }   # a week starting on another
-                                       # day: weeks run 7 days at a time from the latest start on or before a date
-                                       # (short week before a new start); before any, weekStartDay applies.
-                                       # replaces = the start being moved (its shopping list moves too).
-                                       # household.weekStarts lists them, oldest first
 PUT    /api/planner/slots/:date/text { text } -> 200 { ok:true, entry|null, pending }   # a night typed like a
                                        # note: saved as the words (raw) at once; linked to a meal only when
                                        # code is sure (exact name/other name, or every word is the meal's name
@@ -1430,29 +1424,6 @@ Rules:
   inbox, so finds arrive three ways: the share sheet (the PWA's share target
   posts to `#/share`), a pasted link (unfurl), and the MCP connector's
   `laneway_add_idea` (Claude reading Gmail or a post with the user).
-
-### Christmas list
-```
-GET  /api/xmas?rev=   -> 200 { ok, rev, items } | { ok, rev, same:true } when rev is current
-POST /api/xmas { ops:[Op] } -> 200 { ok, rev, items }
-Op = { id, op:'set', task, fields:{ done?, deleted:true?, section?, title?, note?, time?, order? } }
-   | { id, op:'reset', mode:'ticks'|'all' }
-```
-Disposable: a cooking checklist two phones share, at `mealplan/public/xmas/`.
-**The only write endpoint that needs no sign-in**, so it is walled off from
-everything else:
-- It never touches SQLite: `server/routes/xmas.js` must not import `db.js`. Its
-  state is one file, `$DATA_DIR/xmas.json` (0600, replaced atomically), at a
-  fixed path that nothing in a request can influence.
-- Fields are whitelisted by name, type and length; anything else is dropped.
-  64 KB body, 50 ops per request, 200 tasks, 128 KB file. 200 writes / 5 min
-  per IP.
-- From 8 January 2027 (`XMAS_CLOSES`) it answers `410` and does nothing.
-
-The page holds the tasks; `items` maps a task id to what differs from them. An
-op's `id` is remembered (newest 200) so a resend after a lost reply is applied
-once. The page renders list text with `textContent` only: it shares its origin
-with the HealthLog and mealplan sign-ins.
 
 ### Bingo
 
@@ -2011,8 +1982,8 @@ injected by the workflow **after** the build:
 **Backend deploy** follows the playbook exactly:
 - code at `/opt/healthlog`, data at `/var/lib/healthlog`, service unit
   `healthlog.service`, Caddy site `healthlog.<ip>.sslip.io` → `127.0.0.1:8787`.
-- The deploy script does `git fetch` + fast-forward, `npm ci --omit=dev` only if
-  `package.json` changed, writes the commit SHA to `/var/lib/healthlog/commit.txt`,
+- `test.yml` (`npm test`) must pass before either workflow deploys.
+- The deploy script snapshots the database, does `git fetch` + fast-forward, writes the commit SHA to `/var/lib/healthlog/commit.txt`,
   restarts the service, health-checks `http://127.0.0.1:8787/api/health` for
   15 s, and **rolls back** (`git reset --hard <prev>` + restart) on failure.
 - Compare commits with `git rev-parse`, not `git diff --quiet`.
