@@ -71,6 +71,8 @@ server/               API — node:http + node:sqlite, zero runtime dependencies
                       plan's "out" nights; geo.js Maps-link coordinates, Nominatim lookups, link unfurl
   routes/xmas.js      Christmas list for two phones: open, no sign-in, so NO database access - one JSON file
                       (SPEC §6 "Christmas list"). Disposable: its header says what to delete
+  lib/bingo/          Bingo (the bingo frontend's API): squares.js the 36 squares, store.js every rule,
+                      feeds.js Letterboxd/Goodreads/Wikidata, sync.js schedule, push.js reminders
 sync/
   garmin_sync.py      Garmin fetcher (python-garminconnect); spawned by server/lib/garmin.js
   requirements.txt    the pinned version — the only Python dependency
@@ -99,6 +101,8 @@ qa/                   smoke / API / browser checks
                       laneway-api-test.mjs: Laneway API with a fake Nominatim - list, sits, calendar,
                       meal-plan out nights and conflicts, ideas, swipes, scoping
                       xmas-api-test.mjs: Christmas list - two phones, hostile input, database untouched
+                      bingo-api-test.mjs: Bingo API with fake feeds and a movable day - counts, streaks,
+                      watch matches, sync, reminders, MCP tools
 ```
 
 ## Commands

@@ -379,6 +379,28 @@ follow. `lw_settings` (`meal_sync`, default on). `lw_geocache` (`query`
 lower case, `lat`/`lng` null for a miss): every address lookup, asked once.
 All `lw_*` tables with `household_id` move with a household merge.
 
+### Bingo tables
+
+Bingo (§6 "Bingo") belongs to one **user**, never the household. The 36
+squares themselves are code (`server/lib/bingo/squares.js`), not rows.
+`bg_settings`: `tz` (the phone's time zone; every "today" is worked out in it),
+`letterboxd` username and `goodreads` profile id, each with `*_synced_at`,
+`*_tried_at`, `*_error`; `reminded_on`. `bg_squares` (only squares that have
+been touched: `year`, `key`, `rule` "what counts" when edited, `note`,
+`done_on`, `done_how` hand|goal|streak|garmin, `held_open` 1 when a met goal was
+uncrossed by hand). `bg_entries`: one film, book, bake, restaurant, date,
+vegetable, journal week, flag, train line or practice try (`kind`, `day`,
+`title`, `note`, `data` JSON of the kind's own fields, `source`
+hand|letterboxd|goodreads|claude, `external_key` unique per user — `lb:<id>`,
+`gr:<review>`, `week:<Monday>`, `flag:<code>`, `line:<code>` — and `deleted_at`,
+kept for feed rows so a sync never brings a removed one back). `bg_shelf`:
+books already on the Goodreads shelf when it was connected. `bg_runs`: one go
+at a streak (`started_on`, `ended_on`, `status` active|missed|done, `length`,
+`habit`, `reminder`; one active per square), with `bg_days` (`day`, `done`,
+`tasks` JSON for 75 Hard). `bg_matches`: a watch activity that would finish a
+square (`status` pending|yes|no). `bg_push`: phones that asked for reminders.
+`bg_meta`: the reminder signing key.
+
 ### Model benchmark table
 
 `model_runs` (`analysis_id` → analyses, cascade; `user_id`; `model`; `role`
@@ -1432,6 +1454,59 @@ op's `id` is remembered (newest 200) so a resend after a lost reply is applied
 once. The page renders list text with `textContent` only: it shares its origin
 with the HealthLog and mealplan sign-ins.
 
+### Bingo
+
+One user's 2027 bingo card. The client is the separate **bingo** frontend (its
+own repo and Pages site, same origin, same sign-in token). A change can move
+several squares (one film counts as a film, a cinema trip and a country), so
+**every change answers with the whole card**: `{ ok, state }`.
+```
+GET  /api/bingo/state?tz=            -> { state }   tz (IANA) is remembered
+PUT  /api/bingo/squares/:key         { done?, day?, rule?, note? }   rule "" = the default again
+POST /api/bingo/entries              { kind, title, day?, note?, ...the kind's fields } -> 201 { id, state }
+PUT|DELETE /api/bingo/entries/:id
+POST /api/bingo/shelf/:key           { day }        count a book already on the shelf
+POST /api/bingo/streaks/:key/start   { day?, habit?, reminder? }
+PUT  /api/bingo/streaks/:key         { habit?, reminder? }
+POST /api/bingo/streaks/:key/day     { day?, through?, done?, tasks? }
+POST /api/bingo/streaks/:key/miss    { day }        the run ends there
+POST /api/bingo/streaks/:key/end | /resume          stop on purpose | undo a miss or a stop
+POST /api/bingo/matches/:key/:activity  { yes }
+PUT  /api/bingo/settings             { letterboxd?, goodreads? }   null disconnects; connecting syncs
+POST /api/bingo/sync                 -> { added: { films, books }, state }   12 an hour
+GET  /api/bingo/push-key | POST /api/bingo/push { endpoint }
+```
+- **Days** are the user's (`tz`), 2027 only and never in the future.
+- **Counts** cross their square off on the day the goal was reached, and take
+  the cross back if the count drops. Uncrossed by hand, a square stays open
+  until the count next drops below its goal.
+- **Streaks** are continuous. A past day not crossed off is reported in
+  `run.missing` and nothing is decided until the user answers: yes crosses it
+  off, no (`miss`) ends the run there. Days crossed off after the missed one
+  become the next run. The best run is kept. 75 Hard's day is done only when
+  all six tasks are.
+- **Watch.** Reads the `activities` rows; it never talks to Garmin. Running
+  squares with a target time use the average pace over the whole run, for runs
+  of at least the distance. The same outing from two watches (starts within 10
+  minutes) is one. An activity that would finish an open square is asked about
+  once; only a yes crosses it off. The 90 days before the card are read as a
+  starting point and never count.
+- **Letterboxd**: the public RSS feed (the latest 50 or so diary entries with a
+  watched date). A film already logged by hand within three days is linked, not
+  doubled. Corrections made here survive the next sync. The country comes from
+  Wikidata by TMDB id, first listed country wins, asked up to six times.
+- **Goodreads**: the public shelf widget (RSS was retired in October 2026), at
+  most 100 books and no read dates. The first sync only records what is
+  already there; a book that appears later counts on the day it is seen, with
+  `check: true` until the user confirms the date.
+- Both are read every `BINGO_SYNC_INTERVAL_HOURS` (3, minimum 1), not between
+  midnight and 6 am for the user; `BINGO_SYNC=off` stops it and the reminders.
+- **Reminders**: off unless asked for per streak. One Web Push after 8 pm on a
+  day a running streak isn't crossed off. The push has no content (the service
+  worker holds the words), and only known push services are accepted.
+- `BINGO_TODAY` (a date, or `@file` holding one) fixes the day, for tests and
+  for trying the card early. Never set it on the live server.
+
 ### MCP connector
 ```
 POST /api/mcp   JSON-RPC 2.0 -> 200 JSON reply (an array for a batch), 202 when only notifications
@@ -1460,6 +1535,7 @@ Validation, household scoping and rate limits are therefore the app's own.
 | Garmin (read-only) | `list_activities`, `get_daily_activity`, `get_garmin_status` — no sync tool (§6 "Garmin" login rules) |
 | Meal plan | `get_household`, `get_meal_plan` (no `start` → the current plan), `list_meal_plans`, `start_meal_plan`, `set_dinner`, `clear_dinner`, `move_dinner`, `list_planner_meals`, `add_planner_meal`, `rate_meal`, `get_meal_history` |
 | Want to make | `list_wants`, `add_want`, `update_want`, `delete_want` |
+| Bingo | `bingo_card` (one `square` for its detail), `bingo_log`, `bingo_cross_off`, `bingo_streak_day` |
 | Shopping | `get_shopping_list`, `add_shopping_item` (no `week` → the current plan's list), `update_shopping_item`, `remove_shopping_item` |
 
 `set_dinner` with `text` does what the app does in two steps — `PUT

@@ -638,6 +638,95 @@ export const TOOLS = [
     annotations: WRITE,
     run: (a, call) => call('POST', '/api/laneway/plans', { body: a }),
   },
+
+  /* ================= Bingo: the user's own 2027 card ================= */
+  {
+    name: 'bingo_card',
+    title: 'Bingo: the 2027 card',
+    description:
+      'The user\'s own 2027 bingo card (36 goals): each square\'s key, whether it is crossed off, progress, what counts, running streaks and ' +
+      'finished lines. Use it before bingo_cross_off or bingo_streak_day to get the key. With square, everything logged for that one square.',
+    inputSchema: obj({ square: S('A square\'s key, for its full detail') }),
+    annotations: READ,
+    run: async (a, call) => {
+      const { state: s } = await call('GET', '/api/bingo/state')
+      if (a.square) {
+        const one = s.squares.find((x) => x.key === a.square)
+        if (!one) throw new ToolError(`No square called ${a.square}. Keys: ${s.squares.map((x) => x.key).join(', ')}`)
+        const kinds = { cinema: 'film', 'film-country': 'film' }
+        const kind = one.practice ? 'practice' : (kinds[one.of] ?? one.of)
+        return { square: one, entries: s.entries.filter((x) => x.kind === kind && (kind !== 'practice' || x.square === one.key) && (one.of !== 'cinema' || x.place === 'cinema')) }
+      }
+      return {
+        today: s.today,
+        crossedOff: s.squares.filter((x) => x.doneOn).length,
+        lines: s.lines.filter((l) => l.done).map((l) => l.name),
+        squares: s.squares.map((x) => ({
+          key: x.key, name: x.name, doneOn: x.doneOn, ...(x.kind === 'count' ? { progress: `${x.count} of ${x.goal}` } : {}), whatCounts: x.rule,
+          ...(x.run ? { streak: pick(x.run, ['status', 'startedOn', 'length', 'todayDone', 'missing', 'habit']) } : {}),
+          ...(x.watch?.best ? { best: x.watch.best } : {}),
+        })),
+      }
+    },
+  },
+  {
+    name: 'bingo_log',
+    title: 'Bingo: log something',
+    description:
+      'Log something towards the 2027 bingo card: a film watched (say cinema or home, and the country it is from), a book finished, something new ' +
+      'baked, a new restaurant, a proper date, the month\'s new vegetable, or a practice try at a handstand, L-sit or muscle up. One film can move ' +
+      'three squares. Films and books also arrive by themselves from Letterboxd and Goodreads; logging one here first does not double it. ' +
+      'Ask cinema or home if the user didn\'t say.',
+    inputSchema: obj(
+      {
+        kind: S('What it is', { enum: ['film', 'book', 'bake', 'restaurant', 'date', 'veg', 'practice'] }),
+        title: S('Its name: the film, book, bake, restaurant or vegetable; what the date was; how the try went, e.g. "4 seconds"'),
+        day: DATE('The day it happened; today if left out'),
+        note: S('A note'),
+        place: S('Films: where it was watched', { enum: ['cinema', 'home'] }),
+        country: S('Films: the main country it is from, in English, e.g. "South Korea"'),
+        author: S('Books: the author'),
+        rating: N('Films and books: stars, 0.5 to 5'),
+        month: S('Vegetables: the month it is for, YYYY-MM', { pattern: '^\\d{4}-\\d{2}$' }),
+        square: S('Practice: which square', { enum: ['handstand', 'l-sit', 'muscle-up'] }),
+      },
+      ['kind', 'title'],
+    ),
+    annotations: WRITE,
+    run: async (a, call) => {
+      const { id, state: s } = await call('POST', '/api/bingo/entries', { body: { ...a, source: 'claude' } })
+      const moved = { film: ['film', 'cinema', 'film-country'] }[a.kind] ?? [a.kind]
+      return {
+        logged: s.entries.find((x) => x.id === id),
+        progress: s.squares.filter((x) => moved.includes(x.of)).map((x) => ({ square: x.name, progress: `${x.count} of ${x.goal}`, doneOn: x.doneOn })),
+      }
+    },
+  },
+  {
+    name: 'bingo_cross_off',
+    title: 'Bingo: cross off a square',
+    description: 'Cross off a square on the 2027 bingo card, or take the cross back with done false. Only when the user says they did it.',
+    inputSchema: obj({ square: S('The square\'s key, from bingo_card'), done: B('false takes the cross back'), day: DATE('The day it was done; today if left out') }, ['square']),
+    annotations: WRITE,
+    run: async (a, call) => {
+      const { state: s } = await call('PUT', `/api/bingo/squares/${e(a.square)}`, { body: { done: a.done !== false, day: a.day } })
+      return { square: pick(s.squares.find((x) => x.key === a.square), ['name', 'doneOn']), crossedOff: s.squares.filter((x) => x.doneOn).length, lines: s.lines.filter((l) => l.done).map((l) => l.name) }
+    },
+  },
+  {
+    name: 'bingo_streak_day',
+    title: 'Bingo: cross off a streak day',
+    description:
+      'Cross off a day of a running streak (75-hard, no-social, 45-days, brick-phone), or take it back with done false. It has to be started in the app first. ' +
+      'For 75-hard this means all six tasks were done. Never use it for a day the user hasn\'t confirmed.',
+    inputSchema: obj({ square: S('The streak', { enum: ['75-hard', 'no-social', '45-days', 'brick-phone'] }), day: DATE('Which day; today if left out'), done: B('false takes it back') }, ['square']),
+    annotations: WRITE,
+    run: async (a, call) => {
+      const { state: s } = await call('POST', `/api/bingo/streaks/${e(a.square)}/day`, { body: pick(a, ['day', 'done']) })
+      const x = s.squares.find((q) => q.key === a.square)
+      return { square: x.name, daysInARow: x.run?.length ?? 0, goal: x.goal, missing: x.run?.missing ?? [], doneOn: x.doneOn }
+    },
+  },
 ]
 
 export const INSTRUCTIONS =
@@ -645,4 +734,5 @@ export const INSTRUCTIONS =
   'pass today\'s date explicitly when you know it. To log food from a description use log_food (it runs HealthLog\'s ' +
   'two-model estimate); use add_meal only for exact numbers. The meal plan is shared with the user\'s partner, so changes ' +
   'to dinners, wants and the shopping list are visible to both. Laneway (the laneway_ tools) is the couple\'s shared list of ' +
-  'things to do in Melbourne; suggest finds with laneway_add_idea rather than saving them. Ask before deleting anything.'
+  'things to do in Melbourne; suggest finds with laneway_add_idea rather than saving them. Bingo (the bingo_ tools) is the user\'s own 2027 card of 36 goals. ' +
+  'Ask before deleting anything.'

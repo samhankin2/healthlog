@@ -825,6 +825,96 @@ CREATE TABLE IF NOT EXISTS lw_geocache (          -- address lookups, so each is
   created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Bingo (SPEC §4 "Bingo tables"): one person's 2027 card. The squares themselves are in lib/bingo/squares.js.
+CREATE TABLE IF NOT EXISTS bg_settings (
+  user_id       TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  tz            TEXT,                              -- the phone's time zone: a streak day is the user's day
+  letterboxd    TEXT,                              -- member name; null = not connected
+  lb_synced_at  TEXT,                              -- ISO, last good read
+  lb_tried_at   TEXT,
+  lb_error      TEXT,
+  goodreads     TEXT,                              -- user id
+  gr_synced_at  TEXT,
+  gr_tried_at   TEXT,
+  gr_error      TEXT,
+  reminded_on   TEXT                               -- the last day an evening reminder went out
+);
+
+CREATE TABLE IF NOT EXISTS bg_squares (            -- only squares that have been touched
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  year       INTEGER NOT NULL,
+  key        TEXT NOT NULL,
+  rule       TEXT,                                 -- what counts; null = the card's default
+  note       TEXT,
+  done_on    TEXT,                                 -- YYYY-MM-DD, null = not crossed off
+  done_how   TEXT,                                 -- hand | goal | streak | garmin
+  held_open  INTEGER NOT NULL DEFAULT 0,           -- uncrossed by hand: don't cross it off again by itself
+  PRIMARY KEY (user_id, year, key)
+);
+
+CREATE TABLE IF NOT EXISTS bg_entries (            -- a film, book, bake, date, vegetable, journal week, flag, train line, practice try
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL,
+  day          TEXT NOT NULL,
+  title        TEXT NOT NULL DEFAULT '',
+  note         TEXT,
+  data         TEXT NOT NULL DEFAULT '{}',         -- JSON, per kind
+  source       TEXT NOT NULL DEFAULT 'hand',       -- hand | letterboxd | goodreads | claude
+  external_key TEXT,                               -- lb:<viewing>, gr:<review>, week:<monday>, flag:<code>, line:<name>
+  created_at   TEXT NOT NULL,
+  deleted_at   TEXT                                -- kept for synced rows, so a removed film doesn't come back
+);
+CREATE INDEX IF NOT EXISTS idx_bg_entries_user ON bg_entries(user_id, kind, day);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bg_entries_key ON bg_entries(user_id, external_key) WHERE external_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS bg_shelf (              -- books already on the Goodreads shelf when it was connected
+  user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key      TEXT NOT NULL,
+  title    TEXT NOT NULL,
+  author   TEXT,
+  rating   INTEGER,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS bg_runs (               -- one go at a streak
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key        TEXT NOT NULL,
+  habit      TEXT,
+  started_on TEXT NOT NULL,
+  ended_on   TEXT,                                 -- the missed day, or the last day of a finished run
+  status     TEXT NOT NULL DEFAULT 'active',       -- active | missed | done
+  length     INTEGER NOT NULL DEFAULT 0,           -- days in a row, kept once it ends
+  reminder   INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bg_runs_active ON bg_runs(user_id, key) WHERE status = 'active';
+
+CREATE TABLE IF NOT EXISTS bg_days (               -- a day of a run
+  run_id TEXT NOT NULL REFERENCES bg_runs(id) ON DELETE CASCADE,
+  day    TEXT NOT NULL,
+  done   INTEGER NOT NULL DEFAULT 0,
+  tasks  TEXT,                                     -- 75 Hard: JSON array of the tasks done
+  PRIMARY KEY (run_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS bg_matches (            -- a watch activity that looks like it finishes a square
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key         TEXT NOT NULL,
+  activity_id TEXT NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'pending',     -- pending | yes | no
+  PRIMARY KEY (user_id, key, activity_id)
+);
+
+CREATE TABLE IF NOT EXISTS bg_push (               -- phones that asked for evening reminders
+  endpoint   TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bg_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- the reminder signing key
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shopping_lists_week   ON shopping_lists(household_id, week_start);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shopping_items_key    ON shopping_items(list_id, name_key);
 

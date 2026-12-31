@@ -36,6 +36,7 @@ import { registerModelBenchRoutes } from './routes/modelBench.js'
 import { registerPlannerRoutes } from './routes/planner.js'
 import { registerLanewayRoutes } from './routes/laneway.js'
 import { registerXmasRoutes } from './routes/xmas.js'
+import { registerBingoRoutes } from './routes/bingo.js'
 import { registerClientLogRoutes } from './routes/clientLog.js'
 import { registerOAuthRoutes } from './routes/oauth.js'
 import { registerMcpRoutes } from './routes/mcp.js'
@@ -44,6 +45,7 @@ import { scheduleBackups } from './lib/backup.js'
 import { scheduleGarminSync } from './lib/garmin.js'
 import { scheduleCronometerSync } from './lib/cronometer.js'
 import { scheduleCorosSync } from './lib/coros.js'
+import { scheduleBingoSync } from './lib/bingo/sync.js'
 import { clientIp, requestsByIp } from './lib/ratelimit.js'
 
 const SERVICE = 'healthlog'
@@ -75,6 +77,7 @@ export function buildRouter() {
   registerPlannerRoutes(router)
   registerLanewayRoutes(router)
   registerXmasRoutes(router)
+  registerBingoRoutes(router)
   registerClientLogRoutes(router)
   registerOAuthRoutes(router)
   registerMcpRoutes(router)
@@ -351,6 +354,7 @@ export function start() {
   const stopGarmin = scheduleGarminSync(db)
   const stopCronometer = scheduleCronometerSync(db)
   const stopCoros = scheduleCorosSync(db)
+  const stopBingo = scheduleBingoSync(db)
 
   const server = createServer()
   server.listen(port, host, () => {
@@ -363,6 +367,7 @@ export function start() {
     stopGarmin()
     stopCronometer()
     stopCoros()
+    stopBingo()
     server.close(() => {
       closeDb()
       process.exit(0)

@@ -183,6 +183,8 @@ variables locally. `.env` is git-ignored.
 | `GARMIN_PYTHON` | `/opt/healthlog-garmin/venv/bin/python` | Python that runs `sync/garmin_sync.py`. |
 | `GARMIN_SYNC_HOUR` | `6` | Local hour scheduled syncs start each day (none overnight). |
 | `GARMIN_SYNC_INTERVAL_HOURS` | `3` | Hours between scheduled syncs (minimum 1). Each fetches only unfinished days. |
+| `BINGO_SYNC` | on | `off` stops the bingo card reading Letterboxd and Goodreads, and its reminders. |
+| `BINGO_SYNC_INTERVAL_HOURS` | `3` | Hours between those reads (minimum 1). |
 | `GARMIN_BACKOFF_HOURS` | `6` | Pause after Garmin answers 429. |
 
 The AI key is never in the repo, never in a GitHub variable the frontend can
