@@ -13,8 +13,9 @@
 #   3. starts Audiobookshelf and the watch add-on on 127.0.0.1 only
 #   4. creates your admin account and the library BEFORE the site is public:
 #      a fresh Audiobookshelf lets the first visitor claim the admin account
-#   5. adds books.<ip>.sslip.io and watch.<ip>.sslip.io to the live Caddyfile. The
-#      other sites in it are kept; the old file is put back if Caddy or HealthLog stops answering
+#   5. adds books.<ip>.sslip.io and watch.<ip>.sslip.io as /etc/caddy/sites/books.caddy and
+#      watch.caddy. Nothing else is touched; a new file is taken out again if Caddy or
+#      HealthLog stops answering
 #
 # Never touches /opt/healthlog, /var/lib/healthlog or the healthlog service.
 #
@@ -36,6 +37,7 @@ WATCH_PORT="18081"
 ABS="http://127.0.0.1:${PORT}"
 WATCH="http://127.0.0.1:${WATCH_PORT}"
 CADDYFILE="/etc/caddy/Caddyfile"
+SITES_DIR="/etc/caddy/sites" # imported by HealthLog's Caddyfile, one file per site
 MIN_DISK_MB=3000
 MIN_MEM_MB=400
 
@@ -65,26 +67,23 @@ healthlog_public() {
 }
 
 # --- Caddy ------------------------------------------------------------------
-# Append one site, or leave everything exactly as it was.
+# Add one site, or leave everything exactly as it was.
 add_site() {
-  local name="$1" port="$2" host backup healthlog_up=0
+  local name="$1" port="$2" host site healthlog_up=0
   [[ "$name" =~ ^[a-z0-9-]+$ ]] || die "site name must be lower-case letters, digits or -"
   [[ "$port" =~ ^[0-9]+$ ]] || die "port must be a number"
   [ -f "$CADDYFILE" ] || die "$CADDYFILE not found - run deploy/bootstrap.sh first"
   host="${name}.$(public_ip).sslip.io"
 
-  if grep -qE "^${host//./\\.}[[:space:]]*\{" "$CADDYFILE"; then
-    echo "$host is already in the Caddyfile - leaving it alone"
+  site="$SITES_DIR/${name}.caddy"
+  if [ -f "$site" ] || grep -qE "^${host//./\\.}[[:space:]]*\{" "$CADDYFILE"; then
+    echo "$host is already set up - leaving it alone"
     return 0
   fi
+  grep -qF "import $SITES_DIR/" "$CADDYFILE" || die "$CADDYFILE does not import $SITES_DIR - install HealthLog's deploy/Caddyfile first"
 
   healthlog_public && healthlog_up=1
-  backup="${CADDYFILE}.before-${name}.$(date -u +%Y%m%d%H%M%S)"
-  cp -p "$CADDYFILE" "$backup"
-
-  # >> keeps the file's owner and mode.
-  cat >> "$CADDYFILE" <<SITE
-
+  cat > "$site" <<SITE
 # Added by healthlog deploy/audiobooks/setup.sh
 ${host} {
 	header {
@@ -98,8 +97,8 @@ ${host} {
 SITE
 
   if ! caddy validate --adapter caddyfile --config "$CADDYFILE" >/dev/null 2>&1; then
-    cp -p "$backup" "$CADDYFILE"
-    die "Caddy rejected the new config - restored the old one, nothing restarted"
+    rm -f "$site"
+    die "Caddy rejected the new site - removed it, nothing restarted"
   fi
 
   # restart, not reload: the admin API is off (see deploy/Caddyfile).
@@ -109,11 +108,11 @@ SITE
     for _ in 1 2 3 4 5 6 7 8; do healthlog_public && break; sleep 1; done
   fi
   if ! systemctl is-active --quiet caddy || { [ "$healthlog_up" = 1 ] && ! healthlog_public; }; then
-    cp -p "$backup" "$CADDYFILE"
+    rm -f "$site"
     systemctl restart caddy || true
-    die "Caddy or HealthLog stopped answering - restored the old config from $backup"
+    die "Caddy or HealthLog stopped answering - removed $site again"
   fi
-  echo "published https://${host} (old config kept at $backup)"
+  echo "published https://${host} ($site)"
 }
 
 if [ "${1:-}" = "site" ]; then

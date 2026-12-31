@@ -101,7 +101,7 @@ the App Store should work too (untested): same address and login.
 | Logs | `sudo docker logs --tail 80 audiobookshelf` (or `audiobooks-watch`) |
 | Memory use | `sudo docker stats --no-stream` |
 | Stop / start | `sudo docker stop audiobooks-watch audiobookshelf` / `sudo docker start audiobookshelf audiobooks-watch` |
-| Remove | `sudo docker compose --project-directory /opt/audiobooks down`, delete the `books.` and `watch.` blocks from `/etc/caddy/Caddyfile`, `sudo systemctl restart caddy` |
+| Remove | `sudo docker compose --project-directory /opt/audiobooks down`, `sudo rm /etc/caddy/sites/books.caddy /etc/caddy/sites/watch.caddy`, `sudo systemctl restart caddy` |
 
 Removing it leaves the books in `/srv/audiobooks` and your chapters and
 positions in `/var/lib/audiobookshelf`. Neither is backed up off the box.
