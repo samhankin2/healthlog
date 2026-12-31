@@ -16,6 +16,8 @@
 #   scripts/hl backup             snapshot the DB on the box now
 #   scripts/hl backup list        list snapshots on the box
 #   scripts/hl backup pull        snapshot + download to data/backups/ (off-box copy)
+#   scripts/hl backup daily       fetch the box's newest snapshot to data/backups/daily/, keep 30
+#                                 (scheduled by scripts/daily-backup.ps1)
 #   scripts/hl pull               make the local dev DB a copy of production (scripts/db-sync.sh)
 #   scripts/hl restart            restart the service and health-check it
 #   scripts/hl garmin-login EMAIL one-time interactive Garmin login (password + MFA prompt)
@@ -54,7 +56,7 @@ ssh_opts=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=10)
 remote() { ssh "${ssh_opts[@]}" "ubuntu@$HOST" "$@"; }
 remote_tty() { ssh -t "${ssh_opts[@]}" "ubuntu@$HOST" "$@"; }
 
-usage() { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,44p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # Only fixed flags are forwarded to the remote command line; the SQL itself
 # goes over stdin, so no quoting or injection worries.
@@ -69,6 +71,14 @@ sql_flags() {
   echo "${out[*]:-}"
 }
 
+# Meal planner photos live beside the database, not in it.
+pull_photos() {
+  if remote "test -d /var/lib/healthlog/photos"; then
+    remote "tar -C /var/lib/healthlog -czf - photos" > "$1"
+    echo "downloaded: $1"
+  fi
+}
+
 positive_int() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -gt 0 ]; }
 
 cmd="${1:-help}"
@@ -80,6 +90,8 @@ case "$cmd" in
     curl -fsS --max-time 10 "$API/api/health" || echo "UNREACHABLE"
     echo
     echo "local main: $(git -C "$ROOT" rev-parse origin/main 2>/dev/null || echo '?')"
+    newest="$(find "$ROOT/data/backups" -name 'healthlog-*.db' -mtime -3 2>/dev/null | sort | tail -n 1)"
+    echo "off-box copy: ${newest:-NONE IN THE LAST 3 DAYS - run scripts/hl backup daily}"
     remote "bash -s" <<'EOF'
 echo
 echo "== service =="
@@ -91,6 +103,12 @@ echo "== box =="
 uptime
 free -h | sed -n '1,2p'
 df -h / | tail -1
+echo
+echo "== config against the repo =="
+ip="$(sed -nE 's/^healthlog\.([0-9.]+)\.sslip\.io.*/\1/p' /etc/caddy/Caddyfile | head -n 1)"
+sed "s/__PUBLIC_IP__/$ip/g" /opt/healthlog/deploy/Caddyfile | cmp -s - /etc/caddy/Caddyfile && echo "Caddyfile: same" || echo "Caddyfile: DIFFERS from deploy/Caddyfile"
+cmp -s /opt/healthlog/deploy/healthlog.service /etc/systemd/system/healthlog.service && echo "service unit: same" || echo "service unit: DIFFERS from deploy/healthlog.service"
+echo "other sites: $(ls /etc/caddy/sites 2>/dev/null | tr '\n' ' ')"
 echo
 echo "== data =="
 ls -la /var/lib/healthlog | sed 1d
@@ -203,14 +221,31 @@ for line in sys.stdin:
         mkdir -p "$ROOT/data/backups"
         scp "${ssh_opts[@]}" "ubuntu@$HOST:$path" "$ROOT/data/backups/"
         echo "downloaded: $ROOT/data/backups/$(basename "$path")"
-        # Meal planner photos live beside the database, not in it.
-        stamp="$(basename "$path" .db)"
-        if remote "test -d /var/lib/healthlog/photos"; then
-          remote "tar -C /var/lib/healthlog -czf - photos" > "$ROOT/data/backups/$stamp-photos.tgz"
-          echo "downloaded: $ROOT/data/backups/$stamp-photos.tgz"
-        fi
+        pull_photos "$ROOT/data/backups/$(basename "$path" .db)-photos.tgz"
         ;;
-      *) echo "usage: hl backup [list|pull]" >&2; exit 2 ;;
+      daily)
+        dest="$ROOT/data/backups/daily"
+        mkdir -p "$dest"
+        name="$(remote "ls -t /var/lib/healthlog/backups | grep '\.db\$' | head -n 1")"
+        [[ "$name" =~ ^healthlog-[0-9A-Za-z-]+\.db$ ]] || { echo "no snapshot found on the box" >&2; exit 1; }
+        if [ ! -f "$dest/$name" ]; then
+          scp -q "${ssh_opts[@]}" "ubuntu@$HOST:/var/lib/healthlog/backups/$name" "$dest/$name.part"
+          # Only a copy that opens and checks out replaces anything.
+          (cd "$dest" && node --no-warnings -e "
+            const { DatabaseSync } = require('node:sqlite')
+            const db = new DatabaseSync(process.argv[1], { readOnly: true })
+            const state = db.prepare('PRAGMA integrity_check').get().integrity_check
+            db.close()
+            if (state !== 'ok') { console.error('damaged copy: ' + state); process.exit(1) }" "$name.part")
+          mv "$dest/$name.part" "$dest/$name"
+          pull_photos "$dest/${name%.db}-photos.tgz"
+        fi
+        ls -1 "$dest" | grep '^healthlog-.*\.db$' | sort -r | tail -n +31 | while read -r old; do
+          rm -f "$dest/$old" "$dest/${old%.db}-photos.tgz"
+        done
+        echo "$(date '+%Y-%m-%d %H:%M') ok $name, $(ls -1 "$dest" | grep -c '\.db$') kept"
+        ;;
+      *) echo "usage: hl backup [list|pull|daily]" >&2; exit 2 ;;
     esac
     ;;
 

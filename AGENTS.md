@@ -69,8 +69,6 @@ server/               API — node:http + node:sqlite, zero runtime dependencies
   lib/mcpTools.js     MCP tool catalogue; routes/mcp.js runs each tool through the real routes
   lib/laneway/        Laneway (the laneway frontend's API): store.js list/sits/calendar/ideas + the meal
                       plan's "out" nights; geo.js Maps-link coordinates, Nominatim lookups, link unfurl
-  routes/xmas.js      Christmas list for two phones: open, no sign-in, so NO database access - one JSON file
-                      (SPEC §6 "Christmas list"). Disposable: its header says what to delete
   lib/bingo/          Bingo (the bingo frontend's API): squares.js the 36 squares, store.js every rule,
                       feeds.js Letterboxd/Goodreads/Wikidata, sync.js schedule, push.js reminders
 sync/
@@ -81,10 +79,13 @@ deploy/
   bootstrap.sh        one-shot VPS install (Node 24, Caddy, user, dirs, env, unit, firewall)
   healthlog-deploy.sh installed as /usr/local/bin/healthlog-deploy
   healthlog.service   systemd unit
-  Caddyfile           TLS + reverse proxy, __PUBLIC_IP__ placeholder
+  Caddyfile           the live /etc/caddy/Caddyfile, __PUBLIC_IP__ placeholder; other projects on the box
+                      have their own files in /etc/caddy/sites/
+  swap.sh             2 GB swap file (idempotent)
   install-vps.sh      scp + run bootstrap over ssh
-.github/workflows/    pages.yml (frontend), deploy.yml (API)
-qa/                   smoke / API / browser checks
+.github/workflows/    test.yml (both others wait for it), pages.yml (frontend), deploy.yml (API)
+qa/                   smoke / API / browser checks; run-all.mjs is `npm test`, what CI runs before a deploy
+                      backup-test.mjs: snapshot retention
                       garmin-export-test.mjs <zip>: runs the browser importer on a real export
                       cronometer-test.mjs: Cronometer sync against a fake cronometer.com
                       cronometer-browser-test.mjs: the Settings card in headless Edge (after npm run build)
@@ -100,7 +101,6 @@ qa/                   smoke / API / browser checks
                       target-periods-test.mjs: dated calorie targets - routes, overlaps, per-day dashboard targets
                       laneway-api-test.mjs: Laneway API with a fake Nominatim - list, sits, calendar,
                       meal-plan out nights and conflicts, ideas, swipes, scoping
-                      xmas-api-test.mjs: Christmas list - two phones, hostile input, database untouched
                       bingo-api-test.mjs: Bingo API with fake feeds and a movable day - counts, streaks,
                       watch matches, sync, reminders, MCP tools
 ```
@@ -112,6 +112,7 @@ npm install && npm run build     # frontend: svelte-check + vite -> dist/
 node server/index.js             # API + built site on http://127.0.0.1:8787
 npm run dev                      # Vite dev server (:5173, proxies /api)
 npm run check                    # svelte-check only
+npm test                         # every suite without a browser (~15 s); npm test -- planner for one
 node server/cli.js invite create --note "local"
 node server/cli.js stats | users | sql "..." | backup   # admin; sql is read-only without --write
 scripts/hl status | stats | sql "..." | shell | logs -f # the same, against the live box over SSH
@@ -186,12 +187,13 @@ No `npm install` on the server: the API imports only Node built-ins
 
 ## Deploying
 
-Push to `main`. Two workflows run independently:
+Push to `main`. Two workflows run independently, and each runs `test.yml` first
+(to try a branch: `gh workflow run test.yml --ref <branch>`):
 
 - `pages.yml` — `npm ci`, `npm run build`, inject `API_BASE_URL` into
   `dist/api-config.js`, upload `dist/` to Pages.
 - `deploy.yml` — paths `server/**`, `deploy/**`, `package.json`, itself. SSH as
-  `ubuntu` → `sudo /usr/local/bin/healthlog-deploy` (fetch, fast-forward,
+  `ubuntu` → `sudo /usr/local/bin/healthlog-deploy` (database snapshot, fetch, fast-forward,
   write `commit.txt`, restart, health-check 15 s, roll back on failure), then
   re-checks the **public** `https://healthlog.<host>.sslip.io/api/health` and
   fails the build if unhealthy.

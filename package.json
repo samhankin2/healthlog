@@ -8,7 +8,8 @@
     "api": "node --env-file=.env server/index.js",
     "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node qa/run-all.mjs"
   },
   "dependencies": {
     "chart.js": "^4.6.1",

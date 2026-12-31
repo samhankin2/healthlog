@@ -104,7 +104,7 @@ src/                  frontend — Svelte 5 components, TypeScript, Chart.js
 server/               API — Node 24, zero runtime dependencies, node:sqlite
 public/               static files Vite copies into dist/ (api-config.js, icons, sw)
 deploy/               VPS bootstrap, systemd unit, Caddyfile, deploy script
-.github/workflows/    pages.yml (frontend) and deploy.yml (API)
+.github/workflows/    test.yml, then pages.yml (frontend) and deploy.yml (API)
 qa/                   verification scripts
 ```
 
@@ -177,7 +177,7 @@ variables locally. `.env` is git-ignored.
 | `AI_FALLBACK_JUDGE_MODEL` | `llama-3.1-8b-instant` | Fallback replacement for the judge. |
 | `BACKUPS` | on | Set `off` to stop the server's daily snapshots. |
 | `BACKUP_INTERVAL_HOURS` | `24` | Minimum age of the newest snapshot before another is taken. |
-| `BACKUP_KEEP` | `14` | Snapshots kept in `$DATA_DIR/backups`. |
+| `BACKUP_KEEP` | `14` | Snapshots kept in `$DATA_DIR/backups`: this many daily ones, and this many labelled ones. |
 | `ACCESS_LOG` | on | Set `off` to stop the one-line-per-request journal log. |
 | `GARMIN` | on | Set `off` to disable Garmin sync. |
 | `GARMIN_PYTHON` | `/opt/healthlog-garmin/venv/bin/python` | Python that runs `sync/garmin_sync.py`. |
@@ -194,11 +194,12 @@ read, and never sent to the browser.
 
 ## Deploying
 
-Two independent pipelines on every push to `main`:
+Two independent pipelines on every push to `main`. Each runs `npm test` first
+(`test.yml`) and stops if anything fails:
 
 - **`pages.yml`** builds the frontend and publishes `dist/` to GitHub Pages.
 - **`deploy.yml`** SSHes to the VPS, runs `/usr/local/bin/healthlog-deploy`
-  (fast-forward + restart + health check + rollback), then re-checks the public
+  (database snapshot + fast-forward + restart + health check + rollback), then re-checks the public
   API URL and fails the build if it is unhealthy.
 
 They are separate so a CSS change does not restart the API and a server change
@@ -254,7 +255,8 @@ That SSHes in as `ubuntu`, copies `deploy/` to `/tmp/healthlog-deploy` and runs
 6. points Caddy at `healthlog.<ip>.sslip.io` and obtains a Let's Encrypt
    certificate (no DNS setup, no cost);
 7. fixes Oracle's image-level iptables `REJECT` rule for 80/443 and persists it
-   — `ufw allow 80` alone does **not** work on these images.
+   — `ufw allow 80` alone does **not** work on these images;
+8. adds a 2 GB swap file (`deploy/swap.sh`).
 
 It is safe to re-run. Re-running with `--skip-apt` is faster once the packages
 are in place. It never overwrites the env file and never touches the database.
@@ -352,7 +354,7 @@ Windows; uses `DEPLOY_HOST` and `SSH_KEY`, defaulting to the live box):
 | One write (backs up first) | `scripts/hl sql --write "UPDATE meals SET kcal = 450 WHERE id = '...'"` |
 | Interactive SQL on the live DB | `scripts/hl shell` (`.tables`, `.schema meals`, `.json`, `.quit`); `--write` to allow writes |
 | Logs | `scripts/hl logs [N]`, `scripts/hl logs -f`, `scripts/hl errors [hours]` |
-| Backups | `scripts/hl backup`, `scripts/hl backup list`, `scripts/hl backup pull` (download to `data/backups/`) |
+| Backups | `scripts/hl backup`, `scripts/hl backup list`, `scripts/hl backup pull` (download to `data/backups/`), `scripts/hl backup daily` (what the PC's schedule runs) |
 | Local dev DB = copy of production | `scripts/hl pull` |
 | Restart + health check | `scripts/hl restart` |
 | Model benchmark: runs per model, meals still missing panel answers | `scripts/hl bench-status` |
@@ -369,9 +371,15 @@ in every result. For a GUI, `scripts/hl backup pull` and open the file in
 DB Browser for SQLite.
 
 **Backups.** The server snapshots the database (`VACUUM INTO`, safe while it is
-running) into `/var/lib/healthlog/backups/` once a day and keeps the newest 14
-(`BACKUP_KEEP`, `BACKUP_INTERVAL_HOURS`, `BACKUPS=off`). They live on the same
-disk — run `scripts/hl backup pull` now and then for an off-box copy.
+running) into `/var/lib/healthlog/backups/` once a day and before every deploy
+or `--write`, and keeps the newest 14 of each kind (`BACKUP_KEEP`,
+`BACKUP_INTERVAL_HOURS`, `BACKUPS=off`). They live on the same disk, so a
+scheduled task copies the newest one to this PC every day: set it up once with
+`powershell -ExecutionPolicy Bypass -File scripts\daily-backup.ps1`.
+`scripts/hl status` says when the last copy is older than three days.
+
+**Other projects on the box** each get one file in `/etc/caddy/sites/`. The main
+Caddyfile is `deploy/Caddyfile`; `scripts/hl status` says if the live one differs.
 
 **Access log.** Every API request writes one journal line,
 `[req] POST /api/chat 200 4123ms` — method, path, status, duration only; no

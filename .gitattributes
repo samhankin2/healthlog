@@ -1,6 +1,7 @@
 # Shell scripts and systemd units must stay LF — a CRLF checkout installs
 # "/bin/bash^M" on the VPS and systemd refuses the unit.
 *.sh text eol=lf
+scripts/hl text eol=lf
 deploy/healthlog.service text eol=lf
 deploy/Caddyfile text eol=lf
 *.js text eol=lf

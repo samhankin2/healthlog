@@ -2,7 +2,7 @@
 #
 # Deploy HealthLog to the Oracle VPS.
 #
-# Pulls the latest main branch, restarts the systemd service, health-checks it,
+# Snapshots the database, pulls the latest main branch, restarts the systemd service, health-checks it,
 # and rolls back to the previous commit if the new one does not come up.
 #
 # Installed on the VPS as /usr/local/bin/healthlog-deploy (root-owned, 0755),
@@ -30,6 +30,9 @@ HEALTH_URL="http://127.0.0.1:8787/api/health"
 COMMIT_FILE="${COMMIT_FILE:-/var/lib/healthlog/commit.txt}"
 INSTALLED_SCRIPT="/usr/local/bin/healthlog-deploy"
 HEALTH_ATTEMPTS="${HEALTH_ATTEMPTS:-15}"
+
+# Set to 1 to deploy a fix when the snapshot itself is what fails.
+SKIP_BACKUP="${SKIP_BACKUP:-0}"
 
 log() { echo "[healthlog-deploy $(date -u '+%H:%M:%S')] $*"; }
 
@@ -59,6 +62,11 @@ git fetch --quiet --prune origin "$BRANCH"
 REMOTE_SHA="$(git rev-parse "origin/$BRANCH")"
 
 if [ "$REMOTE_SHA" != "$PREV_SHA" ]; then
+  # Before anything moves, with the code that is running now: a new version may
+  # change the database when it starts, and a rollback only brings back the code.
+  if [ "$SKIP_BACKUP" != "1" ]; then
+    log "database snapshot: $(umask 077; DATA_DIR="$DATA_DIR" runuser -u ubuntu -- node server/cli.js backup --label pre-deploy)"
+  fi
   log "updating to origin/$BRANCH ($REMOTE_SHA)"
   if ! git checkout --quiet "$BRANCH" 2>/dev/null; then
     git checkout --quiet -B "$BRANCH" "origin/$BRANCH"

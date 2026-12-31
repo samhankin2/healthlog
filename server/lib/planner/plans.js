@@ -35,6 +35,18 @@ function clampNights(n) {
   return nights
 }
 
+/** After two households merge: a plan still ends the night before the next one starts. */
+export function trimOverlaps(db, householdId) {
+  const plans = db.prepare('SELECT * FROM meal_plans WHERE household_id = ? ORDER BY start_date').all(householdId)
+  for (const [i, p] of plans.entries()) {
+    const next = plans[i + 1]
+    if (!next || addDays(p.start_date, p.nights - 1) < next.start_date) continue
+    const nights = daysBetween(p.start_date, next.start_date)
+    db.prepare('UPDATE meal_plans SET nights = ? WHERE id = ?').run(nights, p.id)
+    syncShopping(db, householdId, payload({ ...p, nights }))
+  }
+}
+
 /** Start a plan on any night. A plan already running past it ends the night before; one on the same night is replaced. */
 export function startPlan(db, householdId, { start, nights = 7 }) {
   requireDay(start, 'start')

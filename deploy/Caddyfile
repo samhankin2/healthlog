@@ -1,47 +1,52 @@
-# Caddy reverse proxy for HealthLog.
+# Caddy for the box: HealthLog's API, plus whatever is in /etc/caddy/sites/.
 #
-# Public API origin: https://healthlog.<PUBLIC_IP>.sslip.io
+# This file IS the live /etc/caddy/Caddyfile, with __PUBLIC_IP__ filled in.
+# `scripts/hl status` says when the two differ. Change it here first, then:
+#
+#   sed "s/__PUBLIC_IP__/<ip>/g" deploy/Caddyfile > /tmp/Caddyfile
+#   sudo install -m 0644 /tmp/Caddyfile /etc/caddy/Caddyfile
+#   sudo caddy validate --config /etc/caddy/Caddyfile
+#   sudo systemctl restart caddy     # restart, not reload: the admin API is off
+#
+# Anything else on this box gets its own file, /etc/caddy/sites/<name>.caddy,
+# owned by that project. It never belongs in here.
 #
 # sslip.io is a real public DNS name that resolves <anything>.<ip>.sslip.io to
 # <ip>, so Caddy gets a normal Let's Encrypt certificate with no DNS records and
-# no cost. Replace __PUBLIC_IP__ below with the VPS's IPv4 address, dotted form:
-#
-#   PGPIP=152.69.178.242; sed -i "s/__PUBLIC_IP__/${PGPIP}/" /etc/caddy/Caddyfile
-#
-# deploy/bootstrap.sh does that substitution for you. If you run Caddy by hand,
-# either edit the one line below or copy this file and sed the placeholder.
-#
-# The API must stay HTTPS: the frontend is served from GitHub Pages over HTTPS,
-# and a browser blocks an http:// API call as mixed content. CORS headers cannot
-# rescue that.
-#
-# Installing / reloading:
-#   install -m 0644 deploy/Caddyfile /etc/caddy/Caddyfile
-#   caddy validate --config /etc/caddy/Caddyfile
-#   systemctl restart caddy      # restart, not reload: on a fresh box the
-#                                # packaged service may not be running yet.
+# no cost. The API must stay HTTPS: the frontend is served from GitHub Pages
+# over HTTPS, and a browser blocks an http:// API call as mixed content.
 #
 # HTTP-01 needs port 80 and TLS-ALPN-01 needs 443. Oracle's Ubuntu image
 # REJECTs both before the ufw chains - see deploy/bootstrap.sh, which inserts
 # the accepts and persists them.
-#
-# The admin API is OFF. Left on, it listens on 127.0.0.1:2019 with no auth, and
-# any local process (including another app sharing this box) could rewrite the
-# config and proxy healthlog traffic - passwords and tokens - through itself.
-# Consequence: `systemctl reload caddy` no longer works (it uses that API);
-# apply a changed Caddyfile with `systemctl restart caddy` instead. Certificates
-# are cached on disk, so one restart does not touch Let's Encrypt limits.
-#
-# SHARED BOX: the live /etc/caddy/Caddyfile also serves other sites (e.g.
-# arena.<ip>.sslip.io). bootstrap.sh will not overwrite a Caddyfile that
-# contains sites other than healthlog's - edit the live file by hand instead.
 
 {
+	# Admin API off: unauthenticated on 127.0.0.1:2019 otherwise, and any local
+	# process could rewrite routing and read passwords and tokens. Certificates
+	# are cached on disk, so a restart does not touch Let's Encrypt limits.
 	admin off
+	# No HTTP/3: ufw + the OCI security list only open TCP 443. Advertising h3
+	# made browsers (Safari especially) stall for minutes on blocked UDP 443.
+	servers {
+		protocols h1 h2
+	}
+	# Browsers send no SNI when they connect to a bare IP, so a handshake with
+	# no server name gets the IP certificate (the bare-IP site below).
+	default_sni __PUBLIC_IP__
 }
 
-healthlog.__PUBLIC_IP__.sslip.io {
+# The HealthLog API, served under two addresses so the app can fail over
+# between them: the sslip.io name, and the bare IP (no DNS lookup at all).
+(healthlog_api) {
 	encode zstd gzip
+
+	# Access log to the journal (debugging intermittent outages): every request
+	# that reaches Caddy, with client IP, protocol, TLS, status and duration.
+	# Read it with scripts/hl access.
+	log {
+		output stderr
+		format json
+	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -51,9 +56,29 @@ healthlog.__PUBLIC_IP__.sslip.io {
 		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
 		X-Frame-Options "DENY"
 		-Server
+		# Tell browsers to forget the cached h3 advert (ma=30 days).
+		Alt-Svc "clear"
 	}
 
 	# CORS is handled by the Node app (it echoes the Origin header and answers
 	# OPTIONS with 204), so nothing is added here on purpose.
 	reverse_proxy 127.0.0.1:8787
 }
+
+healthlog.__PUBLIC_IP__.sslip.io {
+	import healthlog_api
+}
+
+# Let's Encrypt issues IP-address certificates only on the short-lived
+# profile (about 6 days); Caddy renews them automatically.
+__PUBLIC_IP__ {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	import healthlog_api
+}
+
+# Other projects on this box, one file each.
+import /etc/caddy/sites/*.caddy
