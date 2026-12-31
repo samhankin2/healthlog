@@ -1480,6 +1480,16 @@ GET  /api/bingo/push-key | POST /api/bingo/push { endpoint }
 - **Counts** cross their square off on the day the goal was reached, and take
   the cross back if the count drops. Uncrossed by hand, a square stays open
   until the count next drops below its goal.
+- **Restaurants** are a list of five the user chooses, not any five. `been:
+  false` puts one on the list (allowed before the card starts), `been: true`
+  ticks it off on `day`. `n` (1–5) is its place on the list; logging a listed
+  name ticks that one, and a sixth answers `409`. Each can carry what its card
+  shows: `address`, `about`, `dishes` (up to 20 lines, a price at the end),
+  `hours`, `menu`, `book` (a link or `tel:`), `site`, and `seen`, the day its
+  dishes or hours were last set. `lat`/`lng` are its place on the map; without
+  them the server looks up the address (or name and suburb) once, as Laneway
+  does, and again if those change. From Claude, `been: false` on a listed name
+  updates its details.
 - **Cuisines** count once each, from `cuisine` entries or a restaurant's own
   `cuisine` (set only when it was new to the user).
 - **Streaks** are continuous. A past day not crossed off is reported in

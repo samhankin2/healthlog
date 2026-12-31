@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import { withTx } from '../../db.js'
 import { HttpError } from '../http.js'
 import { addDays, daysBetween, isISODate, today as serverToday } from '../metrics.js'
+import { geocode, lookupQuery, validCoords } from '../laneway/geo.js'
 import { optionalString, requireString } from '../validate.js'
 import { goodreadsId, letterboxdName, tidyCountry } from './feeds.js'
 import { LINES, SQUARES, SQUARE_BY_KEY, YEAR, YEAR_END, YEAR_START } from './squares.js'
@@ -182,6 +183,28 @@ function goals(v) {
   return v.map((g) => ({ text: String(g?.text ?? '').trim().slice(0, 200), done: Boolean(g?.done) })).filter((g) => g.text)
 }
 
+function dishes(v) {
+  if (v === undefined || v === null) return v
+  if (!Array.isArray(v) || v.length > 20) throw new HttpError(400, 'dishes must be a list of up to 20')
+  const list = v.map((d) => String(d ?? '').trim().slice(0, 140)).filter(Boolean)
+  return list.length ? list : null
+}
+/** A web address (https:// is added if it was left off) or a phone number to book on. */
+function webLink(v, field) {
+  const s = optionalString(v, field, { max: 500 })
+  if (!s) return s
+  if (/^tel:[+\d ()-]{6,24}$/.test(s)) return s.replace(/[^\d+tel:]/g, '')
+  const url = URL.parse(/^[a-z][a-z\d+.-]*:/i.test(s) ? s : `https://${s}`)
+  if (!url || !/^https?:$/.test(url.protocol) || !url.hostname.includes('.')) throw new HttpError(400, `${field} must be a web address`)
+  return url.href
+}
+function pin(body) {
+  if (body.lat === undefined && body.lng === undefined) return {}
+  if (body.lat === null && body.lng === null) return { lat: null, lng: null }
+  if (!validCoords(body.lat, body.lng)) throw new HttpError(400, 'lat and lng must be a real place')
+  return { lat: body.lat, lng: body.lng }
+}
+
 /** The per-kind fields a client may set, checked. Undefined ones are left as they were. */
 function entryData(kind, body, day, today) {
   switch (kind) {
@@ -189,8 +212,22 @@ function entryData(kind, body, day, today) {
       return { place: oneOf(body.place, 'place', ['cinema', 'home']), country: country(body.country), rating: rating(body.rating) }
     case 'book':
       return { author: optionalString(body.author, 'author', { max: 120 }), rating: rating(body.rating), check: body.check === false ? null : undefined }
-    case 'restaurant': // the cuisine too, when it was the first time
-      return { cuisine: optionalString(body.cuisine, 'cuisine', { max: 60 }) }
+    case 'restaurant': // one of the five on the list; its cuisine too, when that was new as well
+      if (body.been !== undefined && typeof body.been !== 'boolean') throw new HttpError(400, 'been must be true or false')
+      return {
+        cuisine: optionalString(body.cuisine, 'cuisine', { max: 60 }),
+        area: optionalString(body.area, 'area', { max: 80 }),
+        todo: body.been === undefined ? undefined : body.been ? null : true,
+        address: optionalString(body.address, 'address', { max: 160 }),
+        about: optionalString(body.about, 'about', { max: 400 }),
+        hours: optionalString(body.hours, 'hours', { max: 300 }),
+        dishes: dishes(body.dishes),
+        menu: webLink(body.menu, 'menu'),
+        book: webLink(body.book, 'book'),
+        site: webLink(body.site, 'site'),
+        seen: body.dishes || body.hours ? today : undefined, // menus and hours go out of date
+        ...pin(body),
+      }
     case 'veg': {
       const month = body.month ?? (day ? day.slice(0, 7) : undefined)
       if (month !== undefined && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !month.startsWith(`${YEAR}-`) || month > today.slice(0, 7))) throw new HttpError(400, 'month must be a month of the card so far (YYYY-MM)')
@@ -233,7 +270,8 @@ export function addEntry(db, userId, body, source = 'hand') {
   const today = userToday(db, userId)
   const kind = body.kind
   if (!ENTRY_KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${ENTRY_KINDS.join(', ')}`)
-  const day = cardDay(body.day ?? today, today)
+  // A restaurant can go on the list before it has been eaten at, and before the card starts.
+  const day = kind === 'restaurant' && body.been === false ? YEAR_START : cardDay(body.day ?? today, today)
   const e = { kind, day, source, note: optionalString(body.note, 'note', { max: 20_000 }) ?? null, data: entryData(kind, body, day, today) }
 
   if (kind === 'journal') {
@@ -254,6 +292,23 @@ export function addEntry(db, userId, body, source = 'hand') {
     e.data.square = body.square
   }
   if (kind === 'veg') checkVeg(db, userId, e.data.month)
+  if (kind === 'restaurant') {
+    const five = db.prepare("SELECT id, title, json_extract(data, '$.n') AS n FROM bg_entries WHERE user_id = ? AND kind = 'restaurant' AND deleted_at IS NULL ORDER BY n").all(userId)
+    const listed = five.find((r) => titleKey(r.title) === titleKey(e.title))
+    // Claude can fill in the details of one that is there; in the app it is a slip.
+    if (listed && body.been === false && source === 'claude') {
+      updateEntry(db, userId, listed.id, { ...body, title: undefined, been: undefined, day: undefined })
+      return listed.id
+    }
+    if (listed && body.been === false) throw new HttpError(409, `${listed.title} is already on your list`)
+    if (listed) {
+      updateEntry(db, userId, listed.id, { ...body, title: undefined, been: true, day })
+      return listed.id
+    }
+    const size = square('restaurants').goal
+    if (five.length >= size) throw new HttpError(409, `Your list is full: ${five.map((r) => r.title).join(', ')}. Remove one to swap it.`)
+    e.data.n = Array.from({ length: size }, (_, i) => i + 1).find((n) => !five.some((r) => r.n === n))
+  }
 
   return withTx(db, () => {
     const old = e.key ? byKey(db, userId, e.key) : null
@@ -273,15 +328,38 @@ function ownEntry(db, userId, id) {
   return row
 }
 
+/** What to look a restaurant up by: its street address and suburb, else its name and suburb. */
+const whereabouts = (title, d) => lookupQuery({ name: title, area: d.area, address: d.address && (d.area && !d.address.toLowerCase().includes(d.area.toLowerCase()) ? `${d.address}, ${d.area}` : d.address) })
+
+/** Put a restaurant on the map if it isn't yet. A miss just leaves it off. */
+export async function findOnMap(db, userId, id) {
+  const row = ownEntry(db, userId, id)
+  const d = parse(row.data, {})
+  if (row.kind !== 'restaurant' || d.lat != null) return
+  const query = whereabouts(row.title, d)
+  const hit = await geocode(db, query)
+  if (!hit) return
+  const now = ownEntry(db, userId, id) // it may have changed while we waited
+  const data = parse(now.data, {})
+  if (data.lat != null || whereabouts(now.title, data) !== query) return
+  db.prepare('UPDATE bg_entries SET data = ? WHERE id = ?').run(JSON.stringify({ ...data, lat: hit.lat, lng: hit.lng }), id)
+}
+
 export function updateEntry(db, userId, id, body) {
   const row = ownEntry(db, userId, id)
   const today = userToday(db, userId)
-  const day = body.day === undefined ? row.day : cardDay(body.day, today)
+  let day = body.day === undefined ? row.day : cardDay(body.day, today)
+  if (row.kind === 'restaurant' && body.been === true && parse(row.data, {}).todo) day = cardDay(body.day ?? today, today)
+  if (row.kind === 'restaurant' && body.been === false) day = YEAR_START // no day until it has been eaten at
   const data = merge(parse(row.data, {}), entryData(row.kind, row.kind === 'veg' && body.month === undefined ? { ...body, month: parse(row.data, {}).month } : body, day, today))
   if (row.kind === 'veg') checkVeg(db, userId, data.month, id)
   // A country the user picked stays picked: the lookup only fills blanks.
   if (row.kind === 'film' && body.country !== undefined) data.countryBy = 'hand'
   const title = body.title === undefined ? row.title : requireString(body.title, 'title', { max: 200 })
+  if (row.kind === 'restaurant' && body.lat === undefined) {
+    const was = parse(row.data, {})
+    if (whereabouts(title, data) !== whereabouts(row.title, was)) delete data.lat, delete data.lng // findOnMap looks again
+  }
   const note = body.note === undefined ? row.note : optionalString(body.note, 'note', { max: 20_000 })
   withTx(db, () => {
     db.prepare('UPDATE bg_entries SET day = ?, title = ?, note = ?, data = ? WHERE id = ?').run(day, title, note, JSON.stringify(data), id)
@@ -635,6 +713,7 @@ function earned(rows) {
   const seen = { country: new Set(), month: new Set(), cuisine: new Set() }
   for (const r of [...rows].reverse()) {
     const d = parse(r.data, {})
+    if (d.todo) continue
     const cuisine = titleKey(r.kind === 'cuisine' ? r.title : (d.cuisine ?? ''))
     if (cuisine && !seen.cuisine.has(cuisine)) {
       seen.cuisine.add(cuisine)

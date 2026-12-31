@@ -45,7 +45,7 @@ export const SQUARES = [
 
   { key: 'scuba', card: 'Scuba\ndive', name: 'Scuba dive', kind: 'once', rule: 'One dive in open water.' },
   { key: 'run-10k', card: 'Sub 40:00\n10 km', name: '10 km under 40:00', kind: 'garmin', sport: 'run', minM: 9900, perM: 10_000, target: 2400, rule: 'A run of 10 km or more on Garmin, at an average pace under 4:00 per km.' },
-  { key: 'restaurants', card: 'Try 5 new restaurants', name: '5 new restaurants', kind: 'count', of: 'restaurant', goal: 5, unit: 'new restaurants', rule: 'Somewhere I haven’t eaten before.' },
+  { key: 'restaurants', card: 'Try 5 new restaurants', name: '5 new restaurants', kind: 'count', of: 'restaurant', goal: 5, unit: 'new restaurants', rule: 'The five on my list, in any order.' },
   { key: 'marathon', card: 'Marathon', name: 'Marathon', kind: 'garmin', sport: 'run', minM: 42_000, maxM: 45_000, rule: 'A marathon, finished, recorded on Garmin.' },
   { key: 'promoted', card: 'Get\npromoted', name: 'Get promoted', kind: 'once', rule: 'New title or new level, in writing.' },
   { key: 'pasta', card: 'Pasta from scratch', name: 'Pasta from scratch', kind: 'once', rule: 'Dough made and shaped by hand.' },

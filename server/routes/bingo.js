@@ -14,7 +14,7 @@ import { Limiter } from '../lib/ratelimit.js'
 import { publicKey, subscribe } from '../lib/bingo/push.js'
 import { syncBingo } from '../lib/bingo/sync.js'
 import {
-  addEntry, answerMatch, connect, countShelfBook, endStreak, missStreakDay, removeEntry, resumeStreak, saveSettings, setStreakDay,
+  addEntry, answerMatch, connect, countShelfBook, endStreak, findOnMap, missStreakDay, removeEntry, resumeStreak, saveSettings, setStreakDay,
   settingsRow, startStreak, statePayload, updateEntry, updateSquare, updateStreak, validTz,
 } from '../lib/bingo/store.js'
 
@@ -42,8 +42,15 @@ export function registerBingoRoutes(router) {
 
   change('PUT', '/api/bingo/squares/:key', ({ db, userId, params, body }) => updateSquare(db, userId, params.key, body))
 
-  change('POST', '/api/bingo/entries', ({ db, userId, body }) => ({ id: addEntry(db, userId, body, body.source === 'claude' ? 'claude' : 'hand') }), 201)
-  change('PUT', '/api/bingo/entries/:id', ({ db, userId, params, body }) => updateEntry(db, userId, params.id, body))
+  change('POST', '/api/bingo/entries', async ({ db, userId, body }) => {
+    const id = addEntry(db, userId, body, body.source === 'claude' ? 'claude' : 'hand')
+    await findOnMap(db, userId, id)
+    return { id }
+  }, 201)
+  change('PUT', '/api/bingo/entries/:id', async ({ db, userId, params, body }) => {
+    updateEntry(db, userId, params.id, body)
+    await findOnMap(db, userId, params.id)
+  })
   change('DELETE', '/api/bingo/entries/:id', ({ db, userId, params }) => removeEntry(db, userId, params.id))
   change('POST', '/api/bingo/shelf/:key', ({ db, userId, params, body }) => countShelfBook(db, userId, params.key, body), 201)
 

@@ -674,8 +674,11 @@ export const TOOLS = [
     title: 'Bingo: log something',
     description:
       'Log something towards the 2027 bingo card: a film watched (say cinema or home, and the country it is from), a book finished, something new ' +
-      'baked, a new restaurant, a new cuisine, a proper date, the month\'s new vegetable, or a practice try at a handstand, L-sit or muscle up. One film can move ' +
-      'three squares, and a new restaurant with its cuisine moves two. Films and books also arrive by themselves from Letterboxd and Goodreads; logging one here first does not double it. ' +
+      'baked, one of the user\'s five restaurants, a new cuisine, a proper date, the month\'s new vegetable, or a practice try at a handstand, L-sit or muscle up. One film can move ' +
+      'three squares, and a restaurant whose cuisine was new too moves two. Films and books also arrive by themselves from Letterboxd and Goodreads; logging one here first does not double it. ' +
+      'The five restaurants are a fixed list the user chose (bingo_card with square restaurants shows it): logging one ticks it off, and been false ' +
+      'only puts it on the list. When you put one on the list, look up its address, what it is about, some dishes with prices, its hours and its menu and ' +
+      'booking links from its own site and send them too: the app shows them on a card and a map. Sending a listed name with been false updates its details. ' +
       'Ask cinema or home if the user didn\'t say.',
     inputSchema: obj(
       {
@@ -685,6 +688,15 @@ export const TOOLS = [
         note: S('A note'),
         place: S('Films: where it was watched', { enum: ['cinema', 'home'] }),
         country: S('Films: the main country it is from, in English, e.g. "South Korea"'),
+        been: B('Restaurants: false adds it to the list of five without ticking it off'),
+        area: S('Restaurants: the suburb'),
+        address: S('Restaurants: the street address, e.g. "12 High Street"'),
+        about: S('Restaurants: one or two short sentences on the food and the place, as a reminder'),
+        dishes: { type: 'array', items: { type: 'string' }, maxItems: 20, description: 'Restaurants: a few dishes from the menu, each with its price at the end if known, e.g. "Crab noodles $41"' },
+        hours: S('Restaurants: opening hours, one line per group of days'),
+        menu: S('Restaurants: link to the menu'),
+        book: S('Restaurants: link to book, or tel: and the phone number'),
+        site: S('Restaurants: its website or Instagram, if there is no menu online'),
         cuisine: S('Restaurants: the cuisine, only if the user had never eaten it before, e.g. "Ethiopian"'),
         author: S('Books: the author'),
         rating: N('Films and books: stars, 0.5 to 5'),

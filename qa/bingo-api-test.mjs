@@ -27,7 +27,7 @@ const ok = (name, cond, detail = '') => {
 const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`)
 
 /* ---------- the fake outside world ---------- */
-const world = { films: [], shelf: [], down: false, pushes: [], pushStatus: 201 }
+const world = { films: [], shelf: [], down: false, lookups: [], pushes: [], pushStatus: 201 }
 const film = (id, day, title, tmdb, extra = '') =>
   `<item><title>${title}</title><guid isPermaLink="false">letterboxd-watch-${id}</guid><letterboxd:watchedDate>${day}</letterboxd:watchedDate><letterboxd:rewatch>No</letterboxd:rewatch><letterboxd:filmTitle>${title}</letterboxd:filmTitle><letterboxd:filmYear>2019</letterboxd:filmYear><letterboxd:memberRating>4.5</letterboxd:memberRating>${tmdb ? `<tmdb:movieId>${tmdb}</tmdb:movieId>` : ''}${extra}</item>`
 const book = (id, title, author) => `  <div class="gr_custom_each_container_1">\n <div class="gr_custom_rating_1"><span class=" staticStars notranslate" title="really liked it"><img /></span></div><div class="gr_custom_title_1"><a rel="nofollow" href="https://www.goodreads.com/review/show/${id}?utm_medium=api">${title}</a></div><div class="gr_custom_author_1">by <a href="https://www.goodreads.com/author/show/1.X">${author}</a></div></div>`
@@ -50,6 +50,10 @@ const fake = http.createServer((req, res) => {
     const ids = [...u.searchParams.get('query').matchAll(/"(\d+)"/g)].map((m) => m[1])
     return send(JSON.stringify({ results: { bindings: ids.flatMap((id) => (COUNTRIES[id] ?? []).map(([q, name]) => ({ id: { value: id }, film: { value: `http://w/Q${id}` }, country: { value: `http://w/${q}` }, countryLabel: { value: name } }))) } }))
   }
+  if (u.pathname === '/search') {
+    world.lookups.push(u.searchParams.get('q'))
+    return send(JSON.stringify(/High Street/.test(u.searchParams.get('q')) ? [{ lat: '-37.8', lon: '145.03', display_name: '12 High Street, Kew' }] : []))
+  }
   if (u.pathname === '/wdapi') return send(JSON.stringify({ claims: { P495: ['Q17', 'Q183'].map((id) => ({ mainsnak: { datavalue: { value: { id } } } })) } }))
   send('nope', 404)
 })
@@ -65,7 +69,7 @@ const setDay = (d) => fs.writeFileSync(dayFile, d)
 setDay('2026-12-31')
 const env = {
   ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dataDir, DIST_DIR: '', AI_MOCK: '1', OPENCODE_API_KEY: '', BACKUPS: 'off', GARMIN: 'off', ACCESS_LOG: 'off', RATE_LIMIT: 'off',
-  BINGO_SYNC: 'off', BINGO_TODAY: `@${dayFile}`, LETTERBOXD_URL: FAKE, GOODREADS_URL: FAKE, WIKIDATA_SPARQL_URL: `${FAKE}/sparql`, WIKIDATA_API_URL: `${FAKE}/wdapi`, BINGO_PUSH_TEST_HOST: new URL(FAKE).host,
+  BINGO_SYNC: 'off', BINGO_TODAY: `@${dayFile}`, GEOCODE_URL: FAKE, LETTERBOXD_URL: FAKE, GOODREADS_URL: FAKE, WIKIDATA_SPARQL_URL: `${FAKE}/sparql`, WIKIDATA_API_URL: `${FAKE}/wdapi`, BINGO_PUSH_TEST_HOST: new URL(FAKE).host,
 }
 Object.assign(process.env, env) // the modules imported at the end read the same settings
 let log = ''
@@ -116,6 +120,23 @@ try {
   ok('every square key is its own', new Set(S.squares.map((s) => s.key)).size === 36)
   ok('nothing crossed off or running', S.squares.every((s) => !s.doneOn && !s.run))
   ok('each line is six different squares', S.lines.every((l) => new Set(l.cells).size === 6))
+  const ember = await call('POST', '/entries', { kind: 'restaurant', title: 'Ember & Rye', area: 'Kew', cuisine: 'Burmese', been: false })
+  eq('a restaurant can go on the list early, not counted yet', [ember.status, S.entries.map((e) => [e.n, e.title, e.area, e.todo]), sq('restaurants').count, sq('cuisines').count], [201, [[1, 'Ember & Rye', 'Kew', true]], 0, 0])
+  const about = () => S.entries.find((e) => e.id === ember.id)
+  eq('unknown by name: listed, just not on the map', [about().lat, world.lookups], [undefined, ['Ember & Rye, Kew, Melbourne, Victoria']])
+  await call('PUT', `/entries/${ember.id}`, { address: '12 High Street', about: 'Wood fire.', dishes: ['Tea leaf salad $18', ' ', 'Mohinga'], hours: 'Tue to Sun 5pm to late', menu: 'ember.example/menu', book: 'tel:03 9000 0000' })
+  eq('its address puts it on the map', [about().lat, about().lng, world.lookups.at(-1)], [-37.8, 145.03, '12 High Street, Kew, Melbourne, Victoria'])
+  eq('and its card has the details', [about().about, about().dishes, about().hours, about().menu, about().book, about().seen], ['Wood fire.', ['Tea leaf salad $18', 'Mohinga'], 'Tue to Sun 5pm to late', 'https://ember.example/menu', 'tel:0390000000', '2026-12-31'])
+  eq('a link has to be a web address', [(await call('PUT', `/entries/${ember.id}`, { menu: 'javascript:alert(1)' })).status, (await call('PUT', `/entries/${ember.id}`, { menu: 'nope' })).status, about().menu], [400, 400, 'https://ember.example/menu'])
+  eq('half a place on the map: 400', (await call('PUT', `/entries/${ember.id}`, { lat: -37.8 })).status, 400)
+  await call('PUT', `/entries/${ember.id}`, { address: '1 Nowhere Lane' })
+  eq('a new address drops the old pin', [about().lat, about().about], [undefined, 'Wood fire.'])
+  await call('PUT', `/entries/${ember.id}`, { address: '1 Nowhere Lane', lat: -37.81, lng: 145.02 })
+  await call('PUT', `/entries/${ember.id}`, { note: 'Ask for the counter' })
+  eq('a pin set by hand stays', [about().lat, about().lng], [-37.81, 145.02])
+  await call('POST', '/entries', { kind: 'restaurant', title: 'ember & rye', been: false, about: 'Burmese over wood fire.', source: 'claude' })
+  eq('Claude can fill in the details of one on the list', [S.entries.length, about().about, about().todo, about().dishes.length], [1, 'Burmese over wood fire.', true, 2])
+  eq('but not ticked off early', (await call('PUT', `/entries/${ember.id}`, { been: true })).status, 400)
   eq('before 1 January nothing can be logged', (await call('POST', '/entries', { kind: 'film', title: 'Early' })).status, 400)
 
   /* ---------- crossing off ---------- */
@@ -156,7 +177,22 @@ try {
 
   await call('POST', '/entries', { kind: 'cuisine', title: 'Ethiopian' })
   const soi = await call('POST', '/entries', { kind: 'restaurant', title: 'Soi 38', cuisine: 'Thai' })
-  await call('POST', '/entries', { kind: 'restaurant', title: 'Embla' })
+  await call('POST', '/entries', { kind: 'restaurant', title: 'ember & rye', day: '2027-01-02' })
+  const five = () => S.entries.filter((e) => e.kind === 'restaurant').sort((x, y) => x.n - y.n).map((e) => [e.n, e.title, e.todo ? null : e.day])
+  eq('logging one on the list ticks that one', five(), [[1, 'Ember & Rye', '2027-01-02'], [2, 'Soi 38', '2027-01-05']])
+  eq('and its cuisine now counts', sq('cuisines').count, 3)
+  await call('PUT', `/entries/${ember.id}`, { been: false })
+  eq('untick: back on the list with no day', [five()[0], sq('restaurants').count, sq('cuisines').count], [[1, 'Ember & Rye', null], 1, 2])
+  await call('PUT', `/entries/${ember.id}`, { been: true })
+  eq('ticked again, today', [five()[0], sq('restaurants').count], [[1, 'Ember & Rye', '2027-01-05'], 2])
+  await call('PUT', `/entries/${ember.id}`, { cuisine: null })
+  eq('the same one twice: 409', (await call('POST', '/entries', { kind: 'restaurant', title: 'Ember & Rye', been: false })).status, 409)
+  for (const t of ['Embla', 'Tipo 00', 'Bar Liberty']) await call('POST', '/entries', { kind: 'restaurant', title: t, been: false })
+  const six = await call('POST', '/entries', { kind: 'restaurant', title: 'Napier Quarter' })
+  ok('a sixth is refused, naming the five', six.status === 409 && /Ember & Rye, Soi 38, Embla, Tipo 00, Bar Liberty/.test(six.error), six.error)
+  await call('DELETE', `/entries/${S.entries.find((e) => e.title === 'Embla').id}`)
+  await call('POST', '/entries', { kind: 'restaurant', title: 'Saba’s', been: false })
+  eq('a swap takes the free place', five().map((x) => x[1]), ['Ember & Rye', 'Soi 38', 'Saba’s', 'Tipo 00', 'Bar Liberty'])
   eq('a restaurant with a new cuisine moves both squares', [sq('restaurants').count, sq('cuisines').count], [2, 2])
   await call('POST', '/entries', { kind: 'cuisine', title: ' thai ' })
   eq('the same cuisine counts once', sq('cuisines').count, 2)

@@ -35,6 +35,7 @@
 #   echo text | scripts/hl planner-reply ID [--resolve]   answer a note
 #   scripts/hl planner-split EMAIL "Meal" ["Rest name"] [--dry-run]   options become meals
 #   scripts/hl planner-sections EMAIL < items.json   remember shopping sections
+#   scripts/hl bingo-add EMAIL < entries.json   put a list of entries on a bingo card (backup first)
 #   scripts/hl ssh                plain shell on the box
 #
 # The DB on the box is read through server/cli.js, so nothing extra needs
@@ -53,7 +54,7 @@ ssh_opts=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=10)
 remote() { ssh "${ssh_opts[@]}" "ubuntu@$HOST" "$@"; }
 remote_tty() { ssh -t "${ssh_opts[@]}" "ubuntu@$HOST" "$@"; }
 
-usage() { sed -n '2,41p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # Only fixed flags are forwarded to the remote command line; the SQL itself
 # goes over stdin, so no quoting or injection worries.
@@ -294,6 +295,13 @@ for line in sys.stdin:
     flag=""
     case "${1:-}" in --dry-run) flag="--dry-run" ;; "") ;; *) echo "unknown flag: $1" >&2; exit 2 ;; esac
     remote "$CLI planner import --email '$email' $flag -"
+    ;;
+
+  bingo-add)
+    # hl bingo-add EMAIL < entries.json
+    email="${1:-}"
+    [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || { echo "usage: hl bingo-add EMAIL < entries.json" >&2; exit 2; }
+    remote "$CLI bingo add --email '$email'"
     ;;
 
   planner-notes)

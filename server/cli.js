@@ -46,6 +46,7 @@ import { garminAvailable, garminStatus, markLoggedIn, pythonBin, scriptPath, syn
 import { backfillBench, backfillTargets, benchConfig } from './lib/modelBench.js'
 import { isMocked, userTextFromPrompt } from './ai.js'
 import { corosStatus, dumpRaw as corosDump, readLastSync as corosLastSync, syncUser as corosSync } from './lib/coros.js'
+import { addEntry, findOnMap, statePayload } from './lib/bingo/store.js'
 import { ensureHousehold } from './lib/planner/household.js'
 import { importDraft, listNotes, replyToNote, splitOptions } from './lib/planner/meals.js'
 import { rememberSections } from './lib/planner/shopping.js'
@@ -96,6 +97,7 @@ function usage() {
     '                       load a Notes-import draft (JSON, stdin by default) into that user\'s household',
     '  node server/cli.js planner split --email <email> --meal "<name>" [--family "<section>"] [--rest "<new name>"] [--dry-run]',
     '                       turn each option of a meal into its own meal',
+    '  node server/cli.js bingo add --email <email> < entries.json   put a list of entries on that account\'s bingo card',
     '  node server/cli.js planner sections --email <email> < items.json   remember shopping sections [{name, section}]',
     '  node server/cli.js planner notes [--all]          notes to Claude about meals (open ones by default)',
     '  node server/cli.js planner reply --id <note id> [--resolve] [-]   reply text from stdin',
@@ -429,6 +431,27 @@ function cmdBackup(action) {
 /* Meal planner                                                        */
 /* ------------------------------------------------------------------ */
 
+/** `bingo add`: the same entries POST /api/bingo/entries takes, as a list. Sending a listed restaurant again updates it. */
+async function cmdBingo(action, args) {
+  if (action !== 'add') throw new Error('usage: node server/cli.js bingo add --email <email> < entries.json')
+  const db = getDb()
+  const user = userByEmailArg(db, args)
+  const list = JSON.parse(fs.readFileSync(0, 'utf8'))
+  if (!Array.isArray(list)) throw new Error('expected a list of entries')
+  console.error(`backup taken first: ${backupNow(db, { label: 'pre-bingo-add' }).file}`)
+  const ids = []
+  for (const body of list) {
+    const id = addEntry(db, user.id, body, 'claude')
+    await findOnMap(db, user.id, id)
+    ids.push(id)
+  }
+  const now = statePayload(db, user.id).entries
+  for (const id of ids) {
+    const e = now.find((x) => x.id === id)
+    console.log(`  ${e.kind}${e.n ? ` ${e.n}` : ''}: ${e.title}${e.kind === 'restaurant' ? `, ${e.todo ? 'not been yet' : e.day}, ${e.lat == null ? 'NOT on the map' : 'on the map'}` : `, ${e.day}`}`)
+  }
+}
+
 async function cmdPlanner(action, args) {
   if (action === 'import') {
     const db = getDb()
@@ -686,6 +709,7 @@ async function main() {
   if (group === 'coros') return cmdCoros(action, args)
   if (group === 'bench') return cmdBench(action, args)
   if (group === 'planner') return cmdPlanner(action, args)
+  if (group === 'bingo') return cmdBingo(action, args)
   if (group === 'mcp') return cmdMcp(action, args)
 
   const db = getDb()
