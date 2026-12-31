@@ -15,7 +15,7 @@ import { optionalString, requireString } from '../validate.js'
 import { goodreadsId, letterboxdName, tidyCountry } from './feeds.js'
 import { LINES, SQUARES, SQUARE_BY_KEY, YEAR, YEAR_END, YEAR_START } from './squares.js'
 
-const ENTRY_KINDS = ['film', 'book', 'bake', 'restaurant', 'date', 'veg', 'journal', 'flag', 'line', 'practice']
+const ENTRY_KINDS = ['film', 'book', 'bake', 'restaurant', 'cuisine', 'date', 'veg', 'journal', 'flag', 'line', 'practice']
 const nowIso = () => new Date().toISOString()
 const parse = (s, fallback) => {
   try {
@@ -189,6 +189,8 @@ function entryData(kind, body, day, today) {
       return { place: oneOf(body.place, 'place', ['cinema', 'home']), country: country(body.country), rating: rating(body.rating) }
     case 'book':
       return { author: optionalString(body.author, 'author', { max: 120 }), rating: rating(body.rating), check: body.check === false ? null : undefined }
+    case 'restaurant': // the cuisine too, when it was the first time
+      return { cuisine: optionalString(body.cuisine, 'cuisine', { max: 60 }) }
     case 'veg': {
       const month = body.month ?? (day ? day.slice(0, 7) : undefined)
       if (month !== undefined && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !month.startsWith(`${YEAR}-`) || month > today.slice(0, 7))) throw new HttpError(400, 'month must be a month of the card so far (YYYY-MM)')
@@ -629,10 +631,15 @@ export function answerMatch(db, userId, key, activityId, yes) {
 
 /** For each count: the day each one was earned, oldest first. Its length is the count. */
 function earned(rows) {
-  const out = { film: [], cinema: [], 'film-country': [], book: [], bake: [], restaurant: [], date: [], veg: [], flag: [], line: [], journal: [] }
-  const seen = { country: new Set(), month: new Set() }
+  const out = { film: [], cinema: [], 'film-country': [], book: [], bake: [], restaurant: [], cuisine: [], date: [], veg: [], flag: [], line: [], journal: [] }
+  const seen = { country: new Set(), month: new Set(), cuisine: new Set() }
   for (const r of [...rows].reverse()) {
     const d = parse(r.data, {})
+    const cuisine = titleKey(r.kind === 'cuisine' ? r.title : (d.cuisine ?? ''))
+    if (cuisine && !seen.cuisine.has(cuisine)) {
+      seen.cuisine.add(cuisine)
+      out.cuisine.push(r.day)
+    }
     if (r.kind === 'film') {
       out.film.push(r.day)
       if (d.place === 'cinema') out.cinema.push(r.day)
@@ -645,7 +652,7 @@ function earned(rows) {
       seen.month.add(d.month)
     } else if (r.kind === 'journal') {
       if (r.note) out.journal.push(r.day) // goals alone are a plan, not an entry
-    } else if (out[r.kind]) out[r.kind].push(r.day)
+    } else if (r.kind !== 'cuisine' && out[r.kind]) out[r.kind].push(r.day)
   }
   return out
 }

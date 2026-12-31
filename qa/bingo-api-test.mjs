@@ -154,6 +154,17 @@ try {
   eq('taking one away uncrosses it', sq('bakes').doneOn, null)
   eq('a removed entry can’t be edited', (await call('PUT', `/entries/${fifth.id}`, { title: 'x' })).status, 404)
 
+  await call('POST', '/entries', { kind: 'cuisine', title: 'Ethiopian' })
+  const soi = await call('POST', '/entries', { kind: 'restaurant', title: 'Soi 38', cuisine: 'Thai' })
+  await call('POST', '/entries', { kind: 'restaurant', title: 'Embla' })
+  eq('a restaurant with a new cuisine moves both squares', [sq('restaurants').count, sq('cuisines').count], [2, 2])
+  await call('POST', '/entries', { kind: 'cuisine', title: ' thai ' })
+  eq('the same cuisine counts once', sq('cuisines').count, 2)
+  await call('PUT', `/entries/${soi.id}`, { title: 'Soi 38, Melbourne' })
+  eq('changing the name keeps the cuisine', S.entries.find((e) => e.id === soi.id).cuisine, 'Thai')
+  for (let i = 3; i <= 10; i++) await call('POST', '/entries', { kind: 'cuisine', title: `Cuisine ${i}` })
+  eq('the tenth crosses it off', [sq('cuisines').count, sq('cuisines').doneHow], [10, 'goal'])
+
   await call('POST', '/entries', { kind: 'veg', title: 'Kohlrabi' })
   eq('one vegetable a month', (await call('POST', '/entries', { kind: 'veg', title: 'Okra' })).status, 409)
   eq('not for a month to come', (await call('POST', '/entries', { kind: 'veg', title: 'Okra', month: '2027-03' })).status, 400)
@@ -300,11 +311,12 @@ try {
   r = await tool('bingo_log', { kind: 'film', title: 'The Castle', place: 'cinema', country: 'Australia' })
   eq('bingo_log says what moved', r.progress?.map((x) => x.progress), ['2 of 100', '2 of 25', '2 of 15'])
   eq('and marks who added it', r.logged?.source, 'claude')
+  eq('bingo_log: a restaurant and its cuisine', (await tool('bingo_log', { kind: 'restaurant', title: 'Saba’s', cuisine: 'Eritrean' })).progress?.map((x) => x.progress), ['11 of 10', '3 of 5'])
   eq('bingo_cross_off', (await tool('bingo_cross_off', { square: 'scuba', day: '2027-03-01' })).square, { name: 'Scuba dive', doneOn: '2027-03-01' })
   eq('bingo_streak_day', (await tool('bingo_streak_day', { square: '45-days' })).daysInARow, 1)
   ok('a streak that isn’t running is refused', /Start it first/.test((await tool('bingo_streak_day', { square: 'no-social' })).error))
   r = await tool('bingo_card')
-  ok('bingo_card', r.squares?.length === 36 && r.crossedOff === 1, JSON.stringify(r).slice(0, 200))
+  ok('bingo_card', r.squares?.length === 36 && r.crossedOff === 2, JSON.stringify(r).slice(0, 200))
   eq('bingo_card for one square', (await tool('bingo_card', { square: 'cinema' })).entries?.length, 2)
 
   /* ---------- reminders ---------- */

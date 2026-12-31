@@ -655,7 +655,7 @@ export const TOOLS = [
         if (!one) throw new ToolError(`No square called ${a.square}. Keys: ${s.squares.map((x) => x.key).join(', ')}`)
         const kinds = { cinema: 'film', 'film-country': 'film' }
         const kind = one.practice ? 'practice' : (kinds[one.of] ?? one.of)
-        return { square: one, entries: s.entries.filter((x) => x.kind === kind && (kind !== 'practice' || x.square === one.key) && (one.of !== 'cinema' || x.place === 'cinema')) }
+        return { square: one, entries: s.entries.filter((x) => (x.kind === kind || (kind === 'cuisine' && x.cuisine)) && (kind !== 'practice' || x.square === one.key) && (one.of !== 'cinema' || x.place === 'cinema')) }
       }
       return {
         today: s.today,
@@ -674,17 +674,18 @@ export const TOOLS = [
     title: 'Bingo: log something',
     description:
       'Log something towards the 2027 bingo card: a film watched (say cinema or home, and the country it is from), a book finished, something new ' +
-      'baked, a new restaurant, a proper date, the month\'s new vegetable, or a practice try at a handstand, L-sit or muscle up. One film can move ' +
-      'three squares. Films and books also arrive by themselves from Letterboxd and Goodreads; logging one here first does not double it. ' +
+      'baked, a new restaurant, a new cuisine, a proper date, the month\'s new vegetable, or a practice try at a handstand, L-sit or muscle up. One film can move ' +
+      'three squares, and a new restaurant with its cuisine moves two. Films and books also arrive by themselves from Letterboxd and Goodreads; logging one here first does not double it. ' +
       'Ask cinema or home if the user didn\'t say.',
     inputSchema: obj(
       {
-        kind: S('What it is', { enum: ['film', 'book', 'bake', 'restaurant', 'date', 'veg', 'practice'] }),
-        title: S('Its name: the film, book, bake, restaurant or vegetable; what the date was; how the try went, e.g. "4 seconds"'),
+        kind: S('What it is', { enum: ['film', 'book', 'bake', 'restaurant', 'cuisine', 'date', 'veg', 'practice'] }),
+        title: S('Its name: the film, book, bake, restaurant, cuisine or vegetable; what the date was; how the try went, e.g. "4 seconds"'),
         day: DATE('The day it happened; today if left out'),
         note: S('A note'),
         place: S('Films: where it was watched', { enum: ['cinema', 'home'] }),
         country: S('Films: the main country it is from, in English, e.g. "South Korea"'),
+        cuisine: S('Restaurants: the cuisine, only if the user had never eaten it before, e.g. "Ethiopian"'),
         author: S('Books: the author'),
         rating: N('Films and books: stars, 0.5 to 5'),
         month: S('Vegetables: the month it is for, YYYY-MM', { pattern: '^\\d{4}-\\d{2}$' }),
@@ -695,7 +696,7 @@ export const TOOLS = [
     annotations: WRITE,
     run: async (a, call) => {
       const { id, state: s } = await call('POST', '/api/bingo/entries', { body: { ...a, source: 'claude' } })
-      const moved = { film: ['film', 'cinema', 'film-country'] }[a.kind] ?? [a.kind]
+      const moved = { film: ['film', 'cinema', 'film-country'], restaurant: ['restaurant', 'cuisine'] }[a.kind] ?? [a.kind]
       return {
         logged: s.entries.find((x) => x.id === id),
         progress: s.squares.filter((x) => moved.includes(x.of)).map((x) => ({ square: x.name, progress: `${x.count} of ${x.goal}`, doneOn: x.doneOn })),

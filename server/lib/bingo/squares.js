@@ -36,7 +36,7 @@ export const SQUARES = [
   { key: 'handstand', card: 'Handstand', name: 'Handstand', kind: 'once', practice: true, rule: 'Hold it for 10 seconds, away from a wall.' },
   { key: 'bikepacking', card: 'Bike-\npacking trip', name: 'Bikepacking trip', kind: 'once', rule: 'At least one night away, everything on the bike.' },
 
-  { key: 'mini-adventure', card: 'Mini adventure', name: 'Mini adventure', kind: 'once', rule: 'Somewhere new, planned that week.' },
+  { key: 'cuisines', card: 'Try 10 new cuisines', name: '10 new cuisines', kind: 'count', of: 'cuisine', goal: 10, unit: 'new cuisines', rule: 'One I haven’t eaten before. Eating out or cooking it both count.' },
   { key: 'bbq', card: 'BBQ in the park', name: 'BBQ in the park', kind: 'once', rule: 'Cooked and eaten in a park.' },
   { key: 'sew', card: 'Sew something', name: 'Sew something', kind: 'once', rule: 'Something finished that gets used or worn.' },
   { key: 'teeth', card: 'Sort\nteeth', name: 'Sort teeth', kind: 'once', rule: 'Dentist visit and any treatment finished.' },

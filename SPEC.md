@@ -388,7 +388,7 @@ squares themselves are code (`server/lib/bingo/squares.js`), not rows.
 `*_tried_at`, `*_error`; `reminded_on`. `bg_squares` (only squares that have
 been touched: `year`, `key`, `rule` "what counts" when edited, `note`,
 `done_on`, `done_how` hand|goal|streak|garmin, `held_open` 1 when a met goal was
-uncrossed by hand). `bg_entries`: one film, book, bake, restaurant, date,
+uncrossed by hand). `bg_entries`: one film, book, bake, restaurant, cuisine, date,
 vegetable, journal week, flag, train line or practice try (`kind`, `day`,
 `title`, `note`, `data` JSON of the kind's own fields, `source`
 hand|letterboxd|goodreads|claude, `external_key` unique per user — `lb:<id>`,
@@ -1480,6 +1480,8 @@ GET  /api/bingo/push-key | POST /api/bingo/push { endpoint }
 - **Counts** cross their square off on the day the goal was reached, and take
   the cross back if the count drops. Uncrossed by hand, a square stays open
   until the count next drops below its goal.
+- **Cuisines** count once each, from `cuisine` entries or a restaurant's own
+  `cuisine` (set only when it was new to the user).
 - **Streaks** are continuous. A past day not crossed off is reported in
   `run.missing` and nothing is decided until the user answers: yes crosses it
   off, no (`miss`) ends the run there. Days crossed off after the missed one
