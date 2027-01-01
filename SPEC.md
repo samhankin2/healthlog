@@ -364,7 +364,7 @@ the two linked partners share it. `lw_places`: a place, activity or event on
 our list (`name`, `cat` food|bar|activity|event or a key in `lw_types`, `tags`
 JSON array of words, `days` JSON array of weekdays it is open or on, 0–6 Monday
 first, `[]` any day, `price` in words, `area`, `address`, `lat`/`lng` with `geo` link|lookup|set, `link`,
-`note`, `source`, `keen` JSON array of member ids, `tried_at`, `rating` 1–5,
+`menu` a web link to its menu, `note`, `source`, `keen` JSON array of member ids, `tried_at`, `rating` 1–5,
 `deal` JSON `{title, when, days[0–6 Monday first], ends, until, source, url}`,
 `event_date`/`event_time` for an event's own date, `archived_at`).
 `lw_sits`: a house sit (`name`, `address`, `lat`/`lng`, `start_date`,
@@ -1398,7 +1398,7 @@ GET    /api/laneway/state      -> 200 { ok, members:[{id,name,me}], settings:{me
                                         box[] (waiting, then settled in the last 14 days) }
 PUT    /api/laneway/settings { mealSync } -> 200 { ok, settings, marked }   # marked: nights from today on the meal
                              # plan now shows as out and didn't before
-POST   /api/laneway/places { name, cat?, tags?, days?, price?, boxId?, area?, address?, lat?, lng?, link?, note?, source?, keen?,
+POST   /api/laneway/places { name, cat?, tags?, days?, price?, boxId?, area?, address?, lat?, lng?, link?, menu?, note?, source?, keen?,
                              tried?, rating?, deal?, eventDate?, eventTime? } -> 201 { ok, place }
                              # cat: a built-in type, or our own by key or name. days: 0–6, all seven = []
                              # keen defaults to the caller. No lat/lng: a Maps link's coordinates, else a
@@ -1482,6 +1482,12 @@ Rules:
   names or logins; the address the name resolves to is checked and is the one
   connected to, again on every redirect; 2 MB and 9 s at most. A site that
   refuses is `read:'blocked'`, and the client offers the box instead.
+- **Menus and missing locations** are filled in by Claude over the connector
+  (`laneway_update_place`; `laneway_overview` gives `menu` and `onMap`), in a
+  chat or a scheduled run. They need no yes: they only complete a place already
+  on the list. `menu` must be http(s). A floor, shop or unit in front of the
+  street number is left out of a lookup, and every start tries again for
+  places without coordinates (`locateMissing`).
 - **The box is read by Claude, not by this server.** Screenshots and links wait
   there until one of us tells Claude "go through my Laneway box": that runs on
   our own Claude plan over the MCP connector, never on the server's AI key.

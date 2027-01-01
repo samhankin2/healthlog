@@ -18,6 +18,12 @@ export const text = (v, field, max, { required = false } = {}) => {
   if (s.length > max) throw new HttpError(400, `${field} is too long (max ${max} characters)`)
   return s
 }
+/** A web address that is safe to open from a button. */
+export const webLink = (v, field) => {
+  const s = text(v, field, 500)
+  if (s && !(/^https?:\/\//i.test(s) && URL.canParse(s))) throw new HttpError(400, `${field} must be a web link`)
+  return s
+}
 export const longText = (v, field, max) => {
   if (v === undefined) return undefined
   if (v === null || (typeof v === 'string' && !v.trim())) return null

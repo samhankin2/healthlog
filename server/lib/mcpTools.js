@@ -84,6 +84,9 @@ const PLACE = {
   name: S('Short: "Bonsai workshop"'),
   ...ENTRY,
   link: S('Maps link, website or post'),
+  menu: S('Link to its menu (a page or PDF you have opened), best its own site. Every food place should have one; look it up if they gave none'),
+  lat: { type: 'number', description: 'Latitude, with lng: only from a page or map that states it, for a place that onMap says is missing though its address is right' },
+  lng: { type: 'number', description: 'Longitude, with lat' },
   note: S('One short line, about 80 characters at most: "Get the pork buns"'),
   eventDate: DATE('An event\'s date'),
   eventTime: S('An event\'s start time, HH:MM 24-hour', { pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }),
@@ -591,7 +594,7 @@ export const TOOLS = [
     description:
       'Everything in Laneway (Sam and Chloe\'s Melbourne things-to-do app): places on the list (food, bars, activities, events and types of their own; tags, price, days it is on; tried or not, ' +
       'who is keen, deals, bingo = one of the five restaurants on someone\'s Bingo card), house sits (where we are staying, from - to), our own calendar (kept apart from Google Calendar), ideas ' +
-      'waiting for a yes, films to watch, and boxWaiting: how many screenshots and links they left for you to look up (laneway_box_next). Use it before adding, to avoid doubles and to match a booking to a place (placeId).',
+      'waiting for a yes, films to watch, and boxWaiting: how many screenshots and links they left for you to look up (laneway_box_next). onMap false: we have no location for it, so give it a street address (laneway_update_place). menu: the link to its menu. Use it before adding, to avoid doubles and to match a booking to a place (placeId).',
     inputSchema: obj({}),
     annotations: READ,
     run: async (a, call) => {
@@ -599,7 +602,7 @@ export const TOOLS = [
       return {
         members: s.members,
         types: ['food', 'bar', 'activity', 'event', ...s.types.map((t) => t.name)],
-        places: s.places.map((p) => pick(p, ['id', 'name', 'cat', 'tags', 'price', 'days', 'area', 'address', 'link', 'note', 'tried', 'rating', 'keen', 'bingo', 'deal', 'eventDate', 'eventTime'])),
+        places: s.places.map((p) => ({ ...pick(p, ['id', 'name', 'cat', 'tags', 'price', 'days', 'area', 'address', 'link', 'menu', 'note', 'tried', 'rating', 'keen', 'bingo', 'deal', 'eventDate', 'eventTime']), onMap: p.lat !== null })),
         sits: s.sits,
         plans: s.plans.filter((p) => p.date >= today()),
         ideas: s.ideas.filter((i) => i.status === 'new').map((i) => pick(i, ['id', 'source', 'kind', 'title', 'date', 'handle', 'externalKey'])),
@@ -687,7 +690,7 @@ export const TOOLS = [
     title: 'Laneway: change a place on our list',
     description:
       'Correct or fill in a place already on the Laneway list: its name, type, tags, days, price, address and so on. Only what you pass changes; tags, days, deal and note replace what it has, so read those in laneway_overview first. ' +
-      'The list is shared, so tell the user what you would change before changing more than they asked for. ' +
+      'The list is shared, so tell the user what you would change before changing more than they asked for; a missing menu link or street address they have asked you to keep filled in, also in a scheduled run. ' +
       entryFormat('Name', 'note', 'link'),
     inputSchema: obj({ id: S('The place\'s id (laneway_overview)'), ...PLACE }, ['id']),
     annotations: WRITE,

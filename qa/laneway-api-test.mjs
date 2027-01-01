@@ -16,6 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { lookupQuery } from '../server/lib/laneway/geo.js'
 import { migrate, withTx } from '../server/db.js'
 import { createPlan, placesList, plansList, updatePlan } from '../server/lib/laneway/store.js'
 import { fetchable, guessCat, isPublicAddress, readPage, unfurl } from '../server/lib/laneway/links.js'
@@ -172,6 +173,14 @@ async function run() {
 
   r = await api('PUT', `/api/laneway/places/${tipo.id}`, { token: sam, body: { deal: { title: 'Early table: 40% off food', days: [0, 1, 2, 3], when: 'Mon to Thu, 5:30 pm', source: 'Booking app' } } })
   eq('place: deal saved', r.json.place.deal?.days, [0, 1, 2, 3])
+
+  r = await api('PUT', `/api/laneway/places/${tipo.id}`, { token: sam, body: { menu: 'https://tipo00.com.au/menu' } })
+  eq('place: menu saved', r.json.place.menu, 'https://tipo00.com.au/menu')
+  r = await api('PUT', `/api/laneway/places/${tipo.id}`, { token: sam, body: { menu: 'javascript:alert(1)' } })
+  eq('place: a menu must be a web link', r.status, 400)
+  eq('place: and the old one stays', (await state(sam)).places.find((p) => p.id === tipo.id).menu, 'https://tipo00.com.au/menu')
+  eq('lookup: a floor or shop is left out', ['Level 12/130 Russell St, Melbourne VIC 3000', 'Level 1, 217 Russell Street', 'Ground Floor, 45 Derby Street', '2/161 Spring St', '12-14 Celestial Avenue', '55-57 Gertrude Street'].map((address) => lookupQuery({ address })),
+    ['130 Russell St, Melbourne VIC 3000', '217 Russell Street', '45 Derby Street', '161 Spring St', '12-14 Celestial Avenue', '55-57 Gertrude Street'])
 
   r = await api('PUT', `/api/laneway/places/${lune.id}`, { token: outsider, body: { note: 'hi' } })
   eq('scope: an outsider cannot touch our list', r.status, 404)

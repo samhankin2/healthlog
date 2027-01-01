@@ -711,6 +711,7 @@ CREATE TABLE IF NOT EXISTS lw_places (            -- a place, activity or event 
   lng          REAL,
   geo          TEXT,                              -- where lat/lng came from: link | lookup | set
   link         TEXT,                              -- Instagram post, Maps link or website
+  menu         TEXT,                              -- its menu: a web page or PDF
   note         TEXT,
   source       TEXT NOT NULL DEFAULT 'app',       -- app | share | instagram | gmail | swipe | deal | claude | bingo
   keen         TEXT NOT NULL DEFAULT '[]',        -- JSON: user ids of who is keen
@@ -1040,6 +1041,7 @@ export function migrate(db) {
   migrateRatingWantsToList(db)
   migrateLanewayNights(db)
   migrateLanewayBars(db)
+  addColumns(db, 'lw_places', { menu: 'TEXT' }) // a link to its menu
   addColumns(db, 'bg_entries', { place_id: 'TEXT REFERENCES lw_places(id) ON DELETE SET NULL' }) // a restaurant's place on the Laneway list
   db.exec('CREATE INDEX IF NOT EXISTS idx_bg_entries_place ON bg_entries(place_id) WHERE place_id IS NOT NULL')
 }

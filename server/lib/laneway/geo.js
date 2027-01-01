@@ -96,8 +96,12 @@ export async function geocode(db, query) {
   return hit
 }
 
+/** "Level 12/130 Russell St", "Level 1, 217 Russell St", "Ground Floor, 45 Derby St": the map only knows the street number. */
+const withoutFloor = (address) => address.replace(/^(?:(?:level|lvl|floor|shop|suite|unit)\s*\w+|(?:ground|first|second|third|top)\s+floor|basement|rooftop)\s*[,/]\s*(?=\d)/i, '').replace(/^\d+\/(?=\d)/, '')
+
 /** The words to look a place up by: its address, else its name and area. */
-export function lookupQuery({ name, area, address }) {
+export function lookupQuery({ name, area, address: written }) {
+  const address = written && withoutFloor(written)
   if (address) {
     // "12 High Street" is in many suburbs: name this one. "CBD" isn't a place the lookup knows.
     const suburb = (area ?? '').split(',')[0].trim()

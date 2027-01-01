@@ -14,7 +14,7 @@ import { HttpError } from '../http.js'
 import { shortName } from '../partners.js'
 import { dropSlot, requireDay, slotRow, SLOT } from '../planner/week.js'
 import { boxList, foundIn } from './box.js'
-import { bool01, coord, dayOrNull, longText, oneOf, parseJson, stars, text, timeOrNull, weekdays } from './fields.js'
+import { bool01, coord, dayOrNull, longText, oneOf, parseJson, stars, text, timeOrNull, webLink, weekdays } from './fields.js'
 import { filmsList } from './films.js'
 import { coordsFromUrl, geocode, lookupQuery, validCoords } from './geo.js'
 import { lanewayNight, mealSyncOn } from './nights.js'
@@ -117,6 +117,7 @@ export function placeOut(row) {
     lng: row.lng,
     geo: row.geo,
     link: row.link,
+    menu: row.menu,
     note: row.note,
     source: row.source,
     keen: parseJson(row.keen, []),
@@ -168,6 +169,7 @@ function placeFields(db, householdId, body, { creating }) {
     lat: coord(body.lat, 'lat', 90),
     lng: coord(body.lng, 'lng', 180),
     link: text(body.link, 'link', 500),
+    menu: webLink(body.menu, 'menu'),
     note: longText(body.note, 'note', 2000),
     source: body.source === undefined && !creating ? undefined : oneOf(body.source, 'source', SOURCES, 'app'),
     keen: cleanKeen(db, householdId, body.keen),
@@ -198,12 +200,12 @@ export function insertPlace(db, householdId, user, body) {
   const keen = f.keen ?? [user.id]
   const tried = body.tried === true
   db.prepare(
-    `INSERT INTO lw_places (id, household_id, name, cat, tags, days, price, area, address, lat, lng, geo, link, note, source, keen, tried_at, rating,
+    `INSERT INTO lw_places (id, household_id, name, cat, tags, days, price, area, address, lat, lng, geo, link, menu, note, source, keen, tried_at, rating,
        deal, event_date, event_time, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id, householdId, f.name, f.cat, f.tags ?? '[]', f.days ?? '[]', f.price ?? null, f.area ?? null, f.address ?? null, f.lat ?? null, f.lng ?? null,
-    f.lat != null ? 'set' : null, f.link ?? null, f.note ?? null, f.source, JSON.stringify(keen),
+    f.lat != null ? 'set' : null, f.link ?? null, f.menu ?? null, f.note ?? null, f.source, JSON.stringify(keen),
     tried || f.rating ? new Date().toISOString() : null, f.rating ?? null, f.deal ? JSON.stringify(f.deal) : null,
     f.event_date ?? null, f.event_time ?? null, user.id,
   )
@@ -225,6 +227,14 @@ export async function relocate(db, householdId, id) {
   return placeOut(findPlace(db, householdId, id))
 }
 
+/** Try again for the places that aren't on the map. Run at every start; the lookup's own cache keeps it to once a week each. */
+export async function locateMissing(db) {
+  const rows = db.prepare('SELECT id, household_id FROM lw_places WHERE lat IS NULL AND archived_at IS NULL').all()
+  for (const r of rows) {
+    await relocate(db, r.household_id, r.id).catch((err) => console.warn(`[laneway] ${r.id} not located: ${err.message}`))
+  }
+}
+
 export const updatePlace = (db, householdId, id, body) => relocate(db, householdId, patchPlace(db, householdId, id, body))
 
 export function patchPlace(db, householdId, id, body) {
@@ -238,7 +248,7 @@ export function patchPlace(db, householdId, id, body) {
     sets.push(`${col} = ?`)
     vals.push(v)
   }
-  for (const col of ['name', 'cat', 'tags', 'days', 'price', 'area', 'address', 'link', 'note', 'source', 'rating', 'event_date', 'event_time']) put(col, f[col])
+  for (const col of ['name', 'cat', 'tags', 'days', 'price', 'area', 'address', 'link', 'menu', 'note', 'source', 'rating', 'event_date', 'event_time']) put(col, f[col])
   put('keen', f.keen === undefined ? undefined : JSON.stringify(f.keen))
   put('deal', f.deal === undefined ? undefined : f.deal ? JSON.stringify(f.deal) : null)
   if (f.lat !== undefined) {

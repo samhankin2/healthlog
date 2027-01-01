@@ -35,6 +35,7 @@ import { registerSharingRoutes } from './routes/sharing.js'
 import { registerModelBenchRoutes } from './routes/modelBench.js'
 import { registerPlannerRoutes } from './routes/planner.js'
 import { registerLanewayRoutes } from './routes/laneway.js'
+import { locateMissing } from './lib/laneway/store.js'
 import { registerBingoRoutes } from './routes/bingo.js'
 import { registerClientLogRoutes } from './routes/clientLog.js'
 import { registerOAuthRoutes } from './routes/oauth.js'
@@ -354,7 +355,10 @@ export function start() {
   const stopCronometer = scheduleCronometerSync(db)
   const stopCoros = scheduleCorosSync(db)
   const stopBingo = scheduleBingoSync(db)
-  linkRestaurants(db).catch((err) => console.error(`[bingo] restaurants not linked to Laneway: ${err.message}`))
+  linkRestaurants(db)
+    .catch((err) => console.error(`[bingo] restaurants not linked to Laneway: ${err.message}`))
+    .then(() => locateMissing(db))
+    .catch((err) => console.error(`[laneway] places not located: ${err.message}`))
 
   const server = createServer()
   server.listen(port, host, () => {
