@@ -645,12 +645,14 @@ function placeFromIdea(db, householdId, user, idea, keen) {
     source: idea.source === 'share' ? 'share' : idea.source === 'deal' ? 'deal' : idea.source === 'gmail' ? 'gmail' : idea.source === 'instagram' ? 'instagram' : 'claude',
     keen,
     deal: parseJson(idea.deal, null) ?? undefined,
+    eventDate: idea.cat === 'event' ? idea.date : undefined,
+    eventTime: idea.cat === 'event' ? idea.time : undefined,
   })
 }
 
 /**
- * Say yes to an idea. With a date (a booking or tickets) it goes on our
- * calendar; otherwise it goes on our list. All of it happens in one go, so two
+ * Say yes to an idea. It goes on our list, and with a date on our calendar
+ * too (tickets that are not for an event: the calendar only). All of it happens in one go, so two
  * phones saying yes at once make one place (the second gets a 409); only then
  * is the address looked up.
  */
@@ -662,9 +664,10 @@ export async function acceptIdea(db, householdId, user, id, body = {}) {
     let placeId = null
     let made = {}
     if (idea.date) {
-      // A booking for something on our list keeps the list's place; tickets with no place become a plain plan.
+      // Something already on our list keeps its place. Otherwise it goes on the list as well as the
+      // calendar, except tickets that are not for an event: those become a plain plan.
       placeId = idea.place_id ? findPlace(db, householdId, idea.place_id).id : null
-      if (!placeId && idea.kind === 'booking') placeId = placeFromIdea(db, householdId, user, idea, keen)
+      if (!placeId && (idea.kind !== 'tickets' || idea.cat === 'event')) placeId = placeFromIdea(db, householdId, user, idea, keen)
       made = createPlan(db, householdId, user, {
         date: idea.date,
         time: idea.time,

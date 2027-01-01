@@ -348,6 +348,14 @@ async function run() {
   eq('gmail: a booking goes on our calendar for our place', [r.json.plan?.date, r.json.plan?.placeId, r.json.plan?.label], [isoDay(6), tipo.id, 'Booking'])
   eq('gmail: and the night is out', r.json.meal?.status, 'set')
 
+  const gig = (await api('POST', '/api/laneway/ideas', { token: sam, body: { source: 'claude', title: 'EP launch', cat: 'event', price: 'Free', date: isoDay(5), time: '19:30' } })).json.idea
+  r = await api('POST', `/api/laneway/ideas/${gig.id}/accept`, { token: sam, body: {} })
+  eq('idea: an event with a date goes on our list, with its date', [r.json.place?.cat, r.json.place?.eventDate, r.json.place?.eventTime], ['event', isoDay(5), '19:30'])
+  eq('idea: and on our calendar, as the same thing', [r.json.plan?.date, r.json.plan?.time, r.json.plan?.placeId === r.json.place?.id, r.json.idea?.placeId === r.json.place?.id], [isoDay(5), '19:30', true, true])
+  const pass = (await api('POST', '/api/laneway/ideas', { token: sam, body: { source: 'gmail', kind: 'tickets', title: 'Train to Ballarat', cat: 'activity', date: isoDay(5) } })).json.idea
+  r = await api('POST', `/api/laneway/ideas/${pass.id}/accept`, { token: sam, body: {} })
+  eq('idea: tickets that are not for an event are only on our calendar', [r.json.plan?.title, r.json.plan?.label, r.json.place], ['Train to Ballarat', 'Tickets', null])
+
   r = await api('POST', '/api/laneway/ideas', {
     token: sam,
     body: { source: 'gmail', kind: 'offer', title: 'Trattoria on Lygon St', area: 'Carlton', deal: { title: 'Free dessert with any main', days: [0, 1, 2, 3, 4, 5, 6] }, externalKey: 'msg-2' },

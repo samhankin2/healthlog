@@ -1458,9 +1458,9 @@ Rules:
   out. `mealSync:false` hides every dinner out from the meal plan.
 - **Ideas need a yes.** Nothing from Instagram, Gmail or Claude lands on the
   list or calendar until someone taps Save / Add (once: the second of two
-  phones gets `409`). A booking or tickets idea
-  with a date becomes a plan (a booking also makes or reuses the place);
-  anything else becomes a place. `externalKey` (or the URL) makes adding
+  phones gets `409`). An idea
+  with a date becomes a plan. Every idea also makes or reuses a place (an event
+  keeps its date and time there), except tickets that are not for an event. `externalKey` (or the URL) makes adding
   idempotent, so an ignored find never comes back.
 - **Ignored ideas** are only in the Ignored view (`GET ideas?status=ignored`);
   either of us can put one back or delete it, or clear them all. Deleting
