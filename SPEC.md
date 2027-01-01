@@ -1579,7 +1579,7 @@ Validation, household scoping and rate limits are therefore the app's own.
 | Garmin (read-only) | `list_activities`, `get_daily_activity`, `get_garmin_status` — no sync tool (§6 "Garmin" login rules) |
 | Meal plan | `get_household`, `get_meal_plan` (no `start` → the current plan), `list_meal_plans`, `start_meal_plan`, `set_dinner`, `clear_dinner`, `move_dinner`, `list_planner_meals`, `add_planner_meal`, `rate_meal`, `get_meal_history` |
 | Want to make | `list_wants`, `add_want`, `update_want`, `delete_want` |
-| Laneway | `laneway_overview`, `laneway_add_idea`, `laneway_add_place`, `laneway_add_film`, `laneway_plan`, `laneway_box_next`, `laneway_box_reply` |
+| Laneway | `laneway_overview`, `laneway_add_idea`, `laneway_add_place`, `laneway_update_place`, `laneway_add_film`, `laneway_plan`, `laneway_box_next`, `laneway_box_reply` |
 | Bingo | `bingo_card` (one `square` for its detail), `bingo_log`, `bingo_cross_off`, `bingo_streak_day` |
 | Shopping | `get_shopping_list`, `add_shopping_item` (no `week` → the current plan's list), `update_shopping_item`, `remove_shopping_item` |
 

@@ -50,6 +50,21 @@ const MEAL_ITEM = obj(
   ['name'],
 )
 
+/** What a place on the Laneway list can have. */
+const PLACE = {
+  name: S('Name'),
+  cat: S('food | bar | activity | event, or the name of one of their own types (laneway_overview lists them)'),
+  tags: { type: 'array', items: { type: 'string' }, description: 'What kind of thing, one or two words each: "Hiking", "Rooftop". Reuse tags from laneway_overview' },
+  days: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 }, description: 'Weekdays it is open or on, 0 = Monday; leave out if any day' },
+  price: S('What it costs, short: "$39", "From $25", "Mains $28 to $45", "Free"'),
+  area: S('Suburb or street'),
+  address: S('Street address'),
+  link: S('Maps link, website or post'),
+  note: S('A note, e.g. "Get the pork buns"'),
+  eventDate: DATE('An event\'s date'),
+  eventTime: S('An event\'s start time, HH:MM 24-hour', { pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }),
+}
+
 /** @type {{name:string,title:string,description:string,inputSchema:object,annotations:object,run:Function}[]} */
 export const TOOLS = [
   /* ================= Food ================= */
@@ -546,7 +561,7 @@ export const TOOLS = [
       return {
         members: s.members,
         types: ['food', 'bar', 'activity', 'event', ...s.types.map((t) => t.name)],
-        places: s.places.map((p) => pick(p, ['id', 'name', 'cat', 'tags', 'price', 'days', 'area', 'tried', 'rating', 'keen', 'bingo', 'deal', 'eventDate', 'eventTime'])),
+        places: s.places.map((p) => pick(p, ['id', 'name', 'cat', 'tags', 'price', 'days', 'area', 'address', 'link', 'note', 'tried', 'rating', 'keen', 'bingo', 'deal', 'eventDate', 'eventTime'])),
         sits: s.sits,
         plans: s.plans.filter((p) => p.date >= today()),
         ideas: s.ideas.filter((i) => i.status === 'new').map((i) => pick(i, ['id', 'source', 'kind', 'title', 'date', 'handle', 'externalKey'])),
@@ -608,23 +623,23 @@ export const TOOLS = [
     description: 'Save a place, activity or event straight onto the Laneway list (only when the user asks to save it; otherwise suggest it with laneway_add_idea).',
     inputSchema: obj(
       {
-        name: S('Name'),
-        cat: S('food | bar | activity | event, or the name of one of their own types (laneway_overview lists them)'),
-        tags: { type: 'array', items: { type: 'string' }, description: 'What kind of thing, one or two words each: "Hiking", "Rooftop". Reuse tags from laneway_overview' },
-        days: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 }, description: 'Weekdays it is open or on, 0 = Monday; leave out if any day' },
-        price: S('What it costs, short: "$39", "From $25", "Mains $28 to $45", "Free"'),
+        ...PLACE,
         boxId: S('The thing in the box this came from (laneway_box_next); takes it out of the box'),
-        area: S('Suburb or street'),
-        address: S('Street address'),
-        link: S('Maps link, website or post'),
-        note: S('A note, e.g. "Get the pork buns"'),
-        eventDate: DATE('An event\'s date'),
-        eventTime: S('An event\'s start time, HH:MM 24-hour', { pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }),
       },
       ['name'],
     ),
     annotations: WRITE,
     run: (a, call) => call('POST', '/api/laneway/places', { body: { ...a, source: 'claude' } }),
+  },
+  {
+    name: 'laneway_update_place',
+    title: 'Laneway: change a place on our list',
+    description:
+      'Correct or fill in a place already on the Laneway list: its name, type, tags, days, price, address and so on. Only what you pass changes; tags, days and note replace what it has, so read those in laneway_overview first. ' +
+      'The list is shared, so tell the user what you would change before changing more than they asked for.',
+    inputSchema: obj({ id: S('The place\'s id (laneway_overview)'), ...PLACE }, ['id']),
+    annotations: WRITE,
+    run: ({ id, ...a }, call) => call('PUT', `/api/laneway/places/${e(id)}`, { body: a }),
   },
   {
     name: 'laneway_add_film',
