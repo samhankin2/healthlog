@@ -2,8 +2,8 @@
  * Laneway: our Melbourne list — SPEC §6 "Laneway".
  *
  * Everything belongs to the meal planner's household (the two linked
- * partners), so the list, the sits and the calendar are shared, and a dinner
- * out on the calendar can mark that night "out" in the same meal plan.
+ * partners), so the list, the sits and the calendar are shared, and the same
+ * meal plan shows a dinner out on the calendar as that night (nights.js).
  *
  * Shapes returned to the client are built here (`placeOut`, `planOut`, ...),
  * so routes and the MCP tools see the same thing.
@@ -12,80 +12,31 @@ import { randomUUID } from 'node:crypto'
 import { withTx } from '../../db.js'
 import { HttpError } from '../http.js'
 import { shortName } from '../partners.js'
-import { clearSlot, requireDay, setSlot, SLOT } from '../planner/week.js'
+import { dropSlot, requireDay, slotRow, SLOT } from '../planner/week.js'
+import { boxList, foundIn } from './box.js'
+import { bool01, coord, dayOrNull, longText, oneOf, parseJson, stars, text, timeOrNull, weekdays } from './fields.js'
+import { filmsList } from './films.js'
 import { coordsFromUrl, geocode, lookupQuery, validCoords } from './geo.js'
+import { lanewayNight, mealSyncOn } from './nights.js'
+import { catOf, cleanTags, ownTypes } from './types.js'
 
-export const CATS = ['food', 'activity', 'event']
-const SOURCES = ['app', 'share', 'instagram', 'gmail', 'swipe', 'deal', 'claude']
+const SOURCES = ['app', 'share', 'instagram', 'gmail', 'swipe', 'deal', 'claude', 'bingo']
 const IDEA_SOURCES = ['instagram', 'gmail', 'share', 'claude', 'deal']
 const IDEA_KINDS = ['post', 'booking', 'tickets', 'newsletter', 'offer']
-const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
-
-/* ---------- small validators ---------- */
-
-const text = (v, field, max, { required = false } = {}) => {
-  if (v === undefined && !required) return undefined
-  if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) {
-    if (required) throw new HttpError(400, `${field} is required`)
-    return null
-  }
-  if (typeof v !== 'string') throw new HttpError(400, `${field} must be text`)
-  const s = v.replace(/\s+/g, ' ').trim()
-  if (s.length > max) throw new HttpError(400, `${field} is too long (max ${max} characters)`)
-  return s
-}
-const longText = (v, field, max) => {
-  if (v === undefined) return undefined
-  if (v === null || (typeof v === 'string' && !v.trim())) return null
-  if (typeof v !== 'string') throw new HttpError(400, `${field} must be text`)
-  if (v.length > max) throw new HttpError(400, `${field} is too long (max ${max} characters)`)
-  return v.trim()
-}
-const oneOf = (v, field, list, fallback) => {
-  if (v === undefined || v === null) return fallback
-  if (!list.includes(v)) throw new HttpError(400, `${field} must be one of ${list.join(', ')}`)
-  return v
-}
-const dayOrNull = (v, field) => (v === undefined ? undefined : v === null || v === '' ? null : requireDay(v, field))
-const timeOrNull = (v, field) => {
-  if (v === undefined) return undefined
-  if (v === null || v === '') return null
-  if (typeof v !== 'string' || !TIME_RE.test(v)) throw new HttpError(400, `${field} must be a time like 18:30`)
-  return v
-}
-const coord = (v, field, limit) => {
-  if (v === undefined) return undefined
-  if (v === null) return null
-  if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > limit) throw new HttpError(400, `${field} must be a number`)
-  return v
-}
-const bool01 = (v) => (v === undefined ? undefined : v ? 1 : 0)
 
 /** A deal: { title, when?, days?: 0-6 (Monday first), ends?, until?: YYYY-MM-DD, source?, url? } */
 export function cleanDeal(v) {
   if (v === undefined) return undefined
   if (v === null) return null
   if (typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'deal must be an object')
-  const days = v.days === undefined || v.days === null ? [] : v.days
-  if (!Array.isArray(days) || days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) {
-    throw new HttpError(400, 'deal.days must be weekdays 0 (Monday) to 6 (Sunday)')
-  }
   return {
     title: text(v.title, 'deal.title', 120, { required: true }),
     when: text(v.when, 'deal.when', 120) ?? null,
-    days: [...new Set(days)].sort(),
+    days: weekdays(v.days ?? [], 'deal.days'),
     ends: text(v.ends, 'deal.ends', 80) ?? null,
     until: dayOrNull(v.until, 'deal.until') ?? null,
     source: text(v.source, 'deal.source', 80) ?? null,
     url: text(v.url, 'deal.url', 500) ?? null,
-  }
-}
-
-const parseJson = (s, fallback) => {
-  try {
-    return s ? JSON.parse(s) : fallback
-  } catch {
-    return fallback
   }
 }
 
@@ -104,7 +55,7 @@ export function members(db, householdId, user) {
 const memberSet = (db, householdId) =>
   new Set(db.prepare('SELECT user_id FROM household_members WHERE household_id = ?').all(householdId).map((r) => r.user_id))
 
-function cleanKeen(db, householdId, v) {
+export function cleanKeen(db, householdId, v) {
   if (v === undefined) return undefined
   if (!Array.isArray(v)) throw new HttpError(400, 'keen must be a list of member ids')
   const ok = memberSet(db, householdId)
@@ -115,29 +66,50 @@ function cleanKeen(db, householdId, v) {
 
 /* ---------- settings ---------- */
 
-export function settings(db, householdId) {
-  const row = db.prepare('SELECT meal_sync FROM lw_settings WHERE household_id = ?').get(householdId)
-  return { mealSync: row ? row.meal_sync === 1 : true }
-}
+export const settings = (db, householdId) => ({ mealSync: mealSyncOn(db, householdId) })
 
-export function setSettings(db, householdId, { mealSync }) {
-  if (mealSync !== undefined) {
-    db.prepare(
-      `INSERT INTO lw_settings (household_id, meal_sync) VALUES (?, ?)
-       ON CONFLICT(household_id) DO UPDATE SET meal_sync = excluded.meal_sync`,
-    ).run(householdId, mealSync ? 1 : 0)
-  }
-  return settings(db, householdId)
+/**
+ * Turning the meal plan link on also puts back upcoming dinners out that were
+ * cleared there. `marked`: how many more nights from `today` on it now shows as out.
+ */
+export function setSettings(db, householdId, { mealSync }, today) {
+  return withTx(db, () => {
+    const shown = () => plansList(db, householdId).filter((p) => p.date >= today && p.inMealPlan).length
+    const before = shown()
+    if (mealSync !== undefined) {
+      db.prepare(
+        `INSERT INTO lw_settings (household_id, meal_sync) VALUES (?, ?)
+         ON CONFLICT(household_id) DO UPDATE SET meal_sync = excluded.meal_sync`,
+      ).run(householdId, mealSync ? 1 : 0)
+    }
+    if (mealSync) db.prepare('UPDATE lw_plans SET meal_cleared = 0 WHERE household_id = ? AND date >= ?').run(householdId, today)
+    return { settings: settings(db, householdId), marked: Math.max(0, shown() - before) }
+  })
 }
 
 /* ---------- places ---------- */
 
+/**
+ * Places with `bingo`: who has it among the five restaurants on their Bingo card, and the day they went
+ * (null: not yet). Bingo keeps no name, address or map position of its own (lib/bingo/store.js).
+ */
+const PLACES = `SELECT p.*, (
+    SELECT json_group_array(json_object('userId', b.user_id, 'day', CASE WHEN json_extract(b.data, '$.todo') THEN NULL ELSE b.day END))
+      FROM bg_entries b JOIN household_members m ON m.user_id = b.user_id AND m.household_id = p.household_id
+     WHERE b.place_id = p.id AND b.deleted_at IS NULL) AS bingo
+  FROM lw_places p`
+
+/** Crossed off on a Bingo card counts as tried, without being stored here: uncrossing it there is enough to undo it. */
 export function placeOut(row) {
+  const bingo = parseJson(row.bingo, [])
+  const went = bingo.map((b) => b.day).filter(Boolean).sort()[0] ?? null
   return {
     id: row.id,
     name: row.name,
     cat: row.cat,
-    drinks: row.drinks === 1,
+    tags: parseJson(row.tags, []),
+    days: parseJson(row.days, []),
+    price: row.price,
     area: row.area,
     address: row.address,
     lat: row.lat,
@@ -147,8 +119,9 @@ export function placeOut(row) {
     note: row.note,
     source: row.source,
     keen: parseJson(row.keen, []),
-    tried: Boolean(row.tried_at),
-    triedAt: row.tried_at,
+    tried: Boolean(row.tried_at || went),
+    triedAt: row.tried_at ?? went,
+    bingo,
     rating: row.rating,
     deal: parseJson(row.deal, null),
     eventDate: row.event_date,
@@ -160,20 +133,35 @@ export function placeOut(row) {
 }
 
 export function findPlace(db, householdId, id) {
-  const row = db.prepare('SELECT * FROM lw_places WHERE id = ? AND household_id = ? AND archived_at IS NULL').get(String(id ?? ''), householdId)
+  const row = db.prepare(`${PLACES} WHERE p.id = ? AND p.household_id = ? AND p.archived_at IS NULL`).get(String(id ?? ''), householdId)
   if (!row) throw new HttpError(404, 'That place is not on our list')
   return row
 }
 
 export const placesList = (db, householdId) =>
-  db.prepare('SELECT * FROM lw_places WHERE household_id = ? AND archived_at IS NULL ORDER BY created_at DESC, id').all(householdId).map(placeOut)
+  db.prepare(`${PLACES} WHERE p.household_id = ? AND p.archived_at IS NULL ORDER BY p.created_at DESC, p.id`).all(householdId).map(placeOut)
+
+/** A change that would contradict someone's Bingo card is refused, naming them. */
+function checkBingo(db, row, onlyIfBeen, what) {
+  const hit = placeOut(row).bingo.find((b) => !onlyIfBeen || b.day)
+  if (!hit) return
+  const who = shortName(db.prepare('SELECT * FROM users WHERE id = ?').get(hit.userId))
+  throw new HttpError(409, `${row.name} is ${onlyIfBeen ? 'crossed off' : 'one of the five'} on ${who}'s Bingo card. ${what} there first.`)
+}
+
+/** Columns a place and an idea share, as JSON where they are lists. On every day of the week is the same as on any day. */
+const sortFields = (db, householdId, body) => {
+  const tags = cleanTags(db, householdId, body.tags)
+  const days = weekdays(body.days, 'days')
+  return { tags: tags && JSON.stringify(tags), days: days && JSON.stringify(days.length === 7 ? [] : days), price: text(body.price, 'price', 60) }
+}
 
 /** Validated column values from a request body (only the keys given). */
 function placeFields(db, householdId, body, { creating }) {
   const f = {
     name: text(body.name, 'name', 120, { required: creating }),
-    cat: body.cat === undefined && !creating ? undefined : oneOf(body.cat, 'cat', CATS, 'food'),
-    drinks: bool01(body.drinks),
+    cat: body.cat === undefined && !creating ? undefined : catOf(db, householdId, body.cat),
+    ...sortFields(db, householdId, body),
     area: text(body.area, 'area', 120),
     address: text(body.address, 'address', 300),
     lat: coord(body.lat, 'lat', 90),
@@ -182,13 +170,10 @@ function placeFields(db, householdId, body, { creating }) {
     note: longText(body.note, 'note', 2000),
     source: body.source === undefined && !creating ? undefined : oneOf(body.source, 'source', SOURCES, 'app'),
     keen: cleanKeen(db, householdId, body.keen),
-    rating: body.rating === undefined ? undefined : body.rating === null ? null : Number(body.rating),
+    rating: stars(body.rating),
     deal: cleanDeal(body.deal),
     event_date: dayOrNull(body.eventDate, 'eventDate'),
     event_time: timeOrNull(body.eventTime, 'eventTime'),
-  }
-  if (f.rating !== undefined && f.rating !== null && (!Number.isInteger(f.rating) || f.rating < 1 || f.rating > 5)) {
-    throw new HttpError(400, 'rating must be 1 to 5')
   }
   if ((f.lat === undefined) !== (f.lng === undefined) || (f.lat !== undefined && (f.lat === null) !== (f.lng === null))) {
     throw new HttpError(400, 'lat and lng go together')
@@ -206,34 +191,44 @@ async function locate(db, row) {
   return hit ? { lat: hit.lat, lng: hit.lng, geo: 'lookup' } : null
 }
 
-export async function createPlace(db, householdId, user, body) {
+export function insertPlace(db, householdId, user, body) {
   const f = placeFields(db, householdId, body, { creating: true })
   const id = randomUUID()
   const keen = f.keen ?? [user.id]
   const tried = body.tried === true
   db.prepare(
-    `INSERT INTO lw_places (id, household_id, name, cat, drinks, area, address, lat, lng, geo, link, note, source, keen, tried_at, rating,
+    `INSERT INTO lw_places (id, household_id, name, cat, tags, days, price, area, address, lat, lng, geo, link, note, source, keen, tried_at, rating,
        deal, event_date, event_time, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    id, householdId, f.name, f.cat, f.drinks ?? 0, f.area ?? null, f.address ?? null, f.lat ?? null, f.lng ?? null,
+    id, householdId, f.name, f.cat, f.tags ?? '[]', f.days ?? '[]', f.price ?? null, f.area ?? null, f.address ?? null, f.lat ?? null, f.lng ?? null,
     f.lat != null ? 'set' : null, f.link ?? null, f.note ?? null, f.source, JSON.stringify(keen),
     tried || f.rating ? new Date().toISOString() : null, f.rating ?? null, f.deal ? JSON.stringify(f.deal) : null,
     f.event_date ?? null, f.event_time ?? null, user.id,
   )
-  await relocate(db, householdId, id)
+  if (body.boxId) foundIn(db, householdId, body.boxId, f.name)
+  return id
+}
+
+export const createPlace = (db, householdId, user, body) => relocate(db, householdId, withTx(db, () => insertPlace(db, householdId, user, body)))
+
+/** Fill in coordinates if a place has none (after create, or after its address changed). Returns the place. */
+export async function relocate(db, householdId, id) {
+  const row = findPlace(db, householdId, id)
+  const loc = await locate(db, row)
+  if (loc) {
+    // Only if nobody placed or changed it while we waited.
+    db.prepare('UPDATE lw_places SET lat = ?, lng = ?, geo = ? WHERE id = ? AND lat IS NULL AND name = ? AND area IS ? AND address IS ? AND link IS ?')
+      .run(loc.lat, loc.lng, loc.geo, id, row.name, row.area, row.address, row.link)
+  }
   return placeOut(findPlace(db, householdId, id))
 }
 
-/** Fill in coordinates if a place has none (after create, or after its address changed). */
-async function relocate(db, householdId, id) {
-  const row = findPlace(db, householdId, id)
-  const loc = await locate(db, row)
-  if (loc) db.prepare('UPDATE lw_places SET lat = ?, lng = ?, geo = ? WHERE id = ?').run(loc.lat, loc.lng, loc.geo, id)
-}
+export const updatePlace = (db, householdId, id, body) => relocate(db, householdId, patchPlace(db, householdId, id, body))
 
-export async function updatePlace(db, householdId, id, body) {
+export function patchPlace(db, householdId, id, body) {
   const row = findPlace(db, householdId, id)
+  if (body.tried === false) checkBingo(db, row, true, 'Undo it')
   const f = placeFields(db, householdId, body, { creating: false })
   const sets = []
   const vals = []
@@ -242,7 +237,7 @@ export async function updatePlace(db, householdId, id, body) {
     sets.push(`${col} = ?`)
     vals.push(v)
   }
-  for (const col of ['name', 'cat', 'drinks', 'area', 'address', 'link', 'note', 'source', 'rating', 'event_date', 'event_time']) put(col, f[col])
+  for (const col of ['name', 'cat', 'tags', 'days', 'price', 'area', 'address', 'link', 'note', 'source', 'rating', 'event_date', 'event_time']) put(col, f[col])
   put('keen', f.keen === undefined ? undefined : JSON.stringify(f.keen))
   put('deal', f.deal === undefined ? undefined : f.deal ? JSON.stringify(f.deal) : null)
   if (f.lat !== undefined) {
@@ -265,13 +260,13 @@ export async function updatePlace(db, householdId, id, body) {
     sets.push("updated_at = datetime('now')")
     db.prepare(`UPDATE lw_places SET ${sets.join(', ')} WHERE id = ?`).run(...vals, row.id)
   }
-  await relocate(db, householdId, row.id)
-  return placeOut(findPlace(db, householdId, row.id))
+  return row.id
 }
 
 /** Take a place off the list. Its calendar plans stay (as plain plans). */
 export function archivePlace(db, householdId, id) {
   const row = findPlace(db, householdId, id)
+  checkBingo(db, row, false, 'Take it off')
   db.prepare("UPDATE lw_places SET archived_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").run(row.id)
   return { removed: true }
 }
@@ -330,7 +325,12 @@ export function deleteSit(db, householdId, id) {
 
 /* ---------- plans (our calendar) and the meal plan ---------- */
 
-export function planOut(row) {
+/** Plans with `night`, the kind of the meal plan's own entry for that dinner (null: it has none). */
+const PLANS = `SELECT p.*, e.kind AS night FROM lw_plans p
+  LEFT JOIN plan_entries e ON e.household_id = p.household_id AND e.slot = '${SLOT}' AND e.date = p.date`
+
+/** `inMealPlan` is worked out, never stored: the link is on and the meal plan has that night as out. */
+function planOut(row, mealSync) {
   return {
     id: row.id,
     date: row.date,
@@ -339,66 +339,45 @@ export function planOut(row) {
     placeId: row.place_id,
     label: row.label,
     dinnerOut: row.dinner_out === 1,
-    inMealPlan: Boolean(row.meal_entry_id),
+    inMealPlan: mealSync && row.dinner_out === 1 && (row.night === 'out' || (row.night === null && row.meal_cleared === 0)),
     note: row.note,
     createdBy: row.created_by,
   }
 }
 
-export const plansList = (db, householdId) =>
-  db.prepare('SELECT * FROM lw_plans WHERE household_id = ? ORDER BY date, time IS NOT NULL, time, created_at').all(householdId).map(planOut)
+export function plansList(db, householdId) {
+  const mealSync = mealSyncOn(db, householdId)
+  return db
+    .prepare(`${PLANS} WHERE p.household_id = ? ORDER BY p.date, p.time IS NOT NULL, p.time, p.created_at`)
+    .all(householdId)
+    .map((r) => planOut(r, mealSync))
+}
 
 function findPlan(db, householdId, id) {
-  const row = db.prepare('SELECT * FROM lw_plans WHERE id = ? AND household_id = ?').get(String(id ?? ''), householdId)
+  const row = db.prepare(`${PLANS} WHERE p.id = ? AND p.household_id = ?`).get(String(id ?? ''), householdId)
   if (!row) throw new HttpError(404, 'That plan is not on our calendar')
   return row
 }
 
-const dinnerRow = (db, householdId, date) =>
-  db.prepare('SELECT * FROM plan_entries WHERE household_id = ? AND slot = ? AND date = ?').get(householdId, SLOT, date)
-
 /**
- * Mark the plan's night "out" in the meal plan.
- * Result: { status: 'set' | 'already' | 'conflict' | 'off' | 'none', planned? } where conflict means a
- * meal is planned that night and was left alone (pass replace to swap it for eating out).
+ * How a saved plan stands with the meal plan, which shows a dinner out by itself when the night is free.
+ * { status: 'set' | 'already' | 'conflict' | 'off' | 'none', planned? }: already = the night was out anyway;
+ * conflict = a meal is planned that night and was left alone (pass replace to drop it for eating out).
  */
-function syncMealFor(db, householdId, planId, { replace = false } = {}) {
-  const plan = db.prepare('SELECT * FROM lw_plans WHERE id = ?').get(planId)
-  if (!plan || !plan.dinner_out) return { status: 'none' }
-  if (!settings(db, householdId).mealSync) return { status: 'off' }
-  const night = dinnerRow(db, householdId, plan.date)
-  const raw = `Out: ${plan.title}`.slice(0, 200)
-  if (night && night.kind === 'out') {
-    db.prepare('UPDATE lw_plans SET meal_entry_id = ? WHERE id = ?').run(night.id, plan.id)
-    return { status: 'already' }
-  }
-  if (night && !replace) {
-    return { status: 'conflict', planned: night.raw || night.kind }
-  }
-  const entry = setSlot(db, householdId, plan.date, { kind: 'out', raw, note: 'From Laneway' })
-  db.prepare('UPDATE lw_plans SET meal_entry_id = ? WHERE id = ?').run(entry.id, plan.id)
-  return { status: 'set' }
+function mealFor(db, householdId, planId, { replace = false } = {}) {
+  const plan = findPlan(db, householdId, planId)
+  if (!plan.dinner_out) return { status: 'none' }
+  if (!mealSyncOn(db, householdId)) return { status: 'off' }
+  const night = slotRow(db, householdId, plan.date)
+  if (night?.kind === 'out') return { status: 'already' }
+  if (night && !replace) return { status: 'conflict', planned: night.raw || night.kind }
+  if (night) dropSlot(db, householdId, plan.date)
+  return { status: lanewayNight(db, householdId, plan.date)?.plan_id === plan.id ? 'set' : 'already' }
 }
 
-/**
- * The plan no longer makes that night a dinner out (deleted, moved, or not dinner any more).
- * The night goes back to empty only if it is still the "out" we set and no other plan needs it.
- */
-function releaseMeal(db, householdId, plan) {
-  if (!plan.meal_entry_id) return
-  db.prepare('UPDATE lw_plans SET meal_entry_id = NULL WHERE id = ?').run(plan.id)
-  const night = dinnerRow(db, householdId, plan.date)
-  if (!night || night.id !== plan.meal_entry_id || night.kind !== 'out') return
-  const other = db
-    .prepare('SELECT id FROM lw_plans WHERE household_id = ? AND date = ? AND dinner_out = 1 AND id <> ? ORDER BY created_at LIMIT 1')
-    .get(householdId, plan.date, plan.id)
-  if (other) {
-    const title = db.prepare('SELECT title FROM lw_plans WHERE id = ?').get(other.id).title
-    db.prepare("UPDATE plan_entries SET raw = ?, updated_at = datetime('now') WHERE id = ?").run(`Out: ${title}`.slice(0, 200), night.id)
-    db.prepare('UPDATE lw_plans SET meal_entry_id = ? WHERE id = ?').run(night.id, other.id)
-    return
-  }
-  if (night.note === 'From Laneway') clearSlot(db, householdId, plan.date)
+const planResult = (db, householdId, id, body) => {
+  const meal = mealFor(db, householdId, id, { replace: body.replaceMeal === true })
+  return { plan: planOut(findPlan(db, householdId, id), mealSyncOn(db, householdId)), meal }
 }
 
 function planFields(db, householdId, body, { creating }) {
@@ -416,7 +395,7 @@ function planFields(db, householdId, body, { creating }) {
 
 /** Default: a food place in the evening (or with no time) is dinner. */
 function dinnerByDefault(place, time) {
-  return place?.cat === 'food' && !place.drinks && (!time || time >= '17:00')
+  return place?.cat === 'food' && (!time || time >= '17:00')
 }
 
 export function createPlan(db, householdId, user, body) {
@@ -425,56 +404,33 @@ export function createPlan(db, householdId, user, body) {
   const title = f.title ?? place.name
   const dinner = f.dinner_out ?? (dinnerByDefault(place, f.time) ? 1 : 0)
   const id = randomUUID()
-  // No withTx here: setSlot (meal plan) opens its own transaction, and SQLite can't nest BEGIN.
-  {
+  return withTx(db, () => {
     db.prepare(
       `INSERT INTO lw_plans (id, household_id, date, time, title, place_id, label, dinner_out, note, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, householdId, f.date, f.time ?? null, title, f.place_id ?? null, f.label ?? null, dinner, f.note ?? null, user.id)
-    const meal = syncMealFor(db, householdId, id, { replace: body.replaceMeal === true })
-    return { plan: planOut(findPlan(db, householdId, id)), meal }
-  }
+    return planResult(db, householdId, id, body)
+  })
 }
 
 export function updatePlan(db, householdId, id, body) {
   const old = findPlan(db, householdId, id)
   const f = planFields(db, householdId, body, { creating: false })
-  {
-    const moved = (f.date !== undefined && f.date !== old.date) || (f.dinner_out !== undefined && f.dinner_out !== old.dinner_out)
-    if (moved) releaseMeal(db, householdId, old)
-    const sets = []
-    const vals = []
-    for (const [col, v] of Object.entries(f)) {
-      if (v === undefined) continue
-      sets.push(`${col} = ?`)
-      vals.push(v)
+  // Saying it is a dinner out, or moving it, puts a night cleared in the meal plan back.
+  if (f.dinner_out === 1 || body.replaceMeal === true || (f.date !== undefined && f.date !== old.date)) f.meal_cleared = 0
+  return withTx(db, () => {
+    const set = Object.entries(f).filter(([, v]) => v !== undefined)
+    if (set.length) {
+      db.prepare(`UPDATE lw_plans SET ${set.map(([col]) => `${col} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`).run(...set.map(([, v]) => v), old.id)
     }
-    if (sets.length) {
-      sets.push("updated_at = datetime('now')")
-      db.prepare(`UPDATE lw_plans SET ${sets.join(', ')} WHERE id = ?`).run(...vals, old.id)
-    }
-    const meal = syncMealFor(db, householdId, old.id, { replace: body.replaceMeal === true })
-    return { plan: planOut(findPlan(db, householdId, old.id)), meal }
-  }
-}
-
-export function deletePlan(db, householdId, id) {
-  const plan = findPlan(db, householdId, id)
-  withTx(db, () => {
-    releaseMeal(db, householdId, plan)
-    db.prepare('DELETE FROM lw_plans WHERE id = ?').run(plan.id)
+    return planResult(db, householdId, old.id, body)
   })
-  return { removed: true }
 }
 
-/** Turning the link on: mark every upcoming dinner out that isn't marked yet (never over a planned meal). */
-export function resyncMeals(db, householdId, fromDate) {
-  const rows = db
-    .prepare('SELECT id FROM lw_plans WHERE household_id = ? AND dinner_out = 1 AND meal_entry_id IS NULL AND date >= ?')
-    .all(householdId, fromDate)
-  let set = 0
-  for (const r of rows) if (syncMealFor(db, householdId, r.id).status === 'set') set++
-  return set
+/** Off our calendar, and so out of the meal plan. A night changed by hand there is its own and stays. */
+export function deletePlan(db, householdId, id) {
+  db.prepare('DELETE FROM lw_plans WHERE id = ?').run(findPlan(db, householdId, id).id)
+  return { removed: true }
 }
 
 /* ---------- ideas (Instagram, Gmail, shared links, deals) ---------- */
@@ -489,7 +445,10 @@ export function ideaOut(row, votes = []) {
     title: row.title,
     caption: row.caption,
     cat: row.cat,
-    drinks: row.drinks === 1,
+    tags: parseJson(row.tags, []),
+    days: parseJson(row.days, []),
+    price: row.price,
+    boxId: row.box_id,
     area: row.area,
     address: row.address,
     lat: row.lat,
@@ -533,7 +492,10 @@ export async function addIdea(db, householdId, user, body) {
   const key = text(body.externalKey, 'externalKey', 300) ?? text(body.url, 'url', 500) ?? null
   if (key) {
     const dup = db.prepare('SELECT * FROM lw_ideas WHERE household_id = ? AND external_key = ?').get(householdId, key)
-    if (dup) return { idea: ideaOut(dup), created: false }
+    if (dup) {
+      if (body.boxId) foundIn(db, householdId, body.boxId, dup.title)
+      return { idea: ideaOut(dup), created: false }
+    }
   }
   const placeId = body.placeId ? findPlace(db, householdId, body.placeId).id : null
   let lat = coord(body.lat, 'lat', 90) ?? null
@@ -552,18 +514,21 @@ export async function addIdea(db, householdId, user, body) {
     if (hit) ({ lat, lng } = hit)
   }
   const deal = cleanDeal(body.deal) ?? null
+  const f = sortFields(db, householdId, body)
   const id = randomUUID()
-  db.prepare(
-    `INSERT INTO lw_ideas (id, household_id, source, kind, handle, subject, title, caption, cat, drinks, area, address, lat, lng, url,
-       date, time, deal, place_id, external_key, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
+  const save = db.prepare(
+    `INSERT INTO lw_ideas (id, household_id, source, kind, handle, subject, title, caption, cat, tags, days, price, area, address, lat, lng, url,
+       date, time, deal, place_id, external_key, created_by, box_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+  const row = [
     id, householdId, oneOf(body.source, 'source', IDEA_SOURCES, 'claude'), oneOf(body.kind, 'kind', IDEA_KINDS, 'post'),
     text(body.handle, 'handle', 80) ?? null, text(body.subject, 'subject', 200) ?? null, title,
-    longText(body.caption, 'caption', 2000) ?? null, oneOf(body.cat, 'cat', CATS, 'food'), body.drinks ? 1 : 0, area, address,
+    longText(body.caption, 'caption', 2000) ?? null, catOf(db, householdId, body.cat), f.tags ?? '[]', f.days ?? '[]', f.price ?? null, area, address,
     lat, lng, url, dayOrNull(body.date, 'date') ?? null, timeOrNull(body.time, 'time') ?? null, deal ? JSON.stringify(deal) : null,
     placeId, key, user.id,
-  )
+  ]
+  withTx(db, () => save.run(...row, body.boxId ? foundIn(db, householdId, body.boxId, title) : null))
   return { idea: ideaOut(findIdea(db, householdId, id)), created: true }
 }
 
@@ -572,15 +537,16 @@ const resolveIdea = (db, id, status, user, placeId) =>
     .prepare("UPDATE lw_ideas SET status = ?, resolved_at = datetime('now'), resolved_by = ?, place_id = COALESCE(?, place_id) WHERE id = ?")
     .run(status, user.id, placeId ?? null, id)
 
-/** A place from an idea (or the place it already names). Keen: whoever said yes. */
-async function placeFromIdea(db, householdId, user, idea, keen) {
+/** A place from an idea (or the place it already names); its id. Keen: whoever said yes. */
+function placeFromIdea(db, householdId, user, idea, keen) {
   if (idea.place_id) {
     const existing = db.prepare('SELECT * FROM lw_places WHERE id = ? AND archived_at IS NULL').get(idea.place_id)
     if (existing) {
       const k = new Set([...parseJson(existing.keen, []), ...keen])
       const patch = { keen: [...k] }
       if (idea.deal && !existing.deal) patch.deal = parseJson(idea.deal, null)
-      return updatePlace(db, householdId, existing.id, patch)
+      if (idea.price && !existing.price) patch.price = idea.price
+      return patchPlace(db, householdId, existing.id, patch)
     }
   }
   const who = idea.handle ? ` ${idea.handle}` : ''
@@ -590,10 +556,12 @@ async function placeFromIdea(db, householdId, user, idea, keen) {
       : idea.source === 'instagram' || idea.source === 'share'
         ? `From${who || ' Instagram'}${idea.caption ? `: ${idea.caption}` : '.'}`
         : idea.caption
-  return createPlace(db, householdId, user, {
+  return insertPlace(db, householdId, user, {
     name: idea.title,
     cat: idea.cat,
-    drinks: idea.drinks === 1,
+    tags: parseJson(idea.tags, []),
+    days: parseJson(idea.days, []),
+    price: idea.price,
     area: idea.area,
     address: idea.address,
     lat: idea.lat ?? undefined,
@@ -608,33 +576,37 @@ async function placeFromIdea(db, householdId, user, idea, keen) {
 
 /**
  * Say yes to an idea. With a date (a booking or tickets) it goes on our
- * calendar; otherwise it goes on our list.
+ * calendar; otherwise it goes on our list. All of it happens in one go, so two
+ * phones saying yes at once make one place (the second gets a 409); only then
+ * is the address looked up.
  */
 export async function acceptIdea(db, householdId, user, id, body = {}) {
-  const idea = findIdea(db, householdId, id)
-  if (idea.status !== 'new') throw new HttpError(409, idea.status === 'saved' ? 'Already saved' : 'That idea was ignored')
-  const keen = cleanKeen(db, householdId, body.keen) ?? [user.id]
-  let place = null
-  let plan = null
-  let meal = null
-  if (idea.date) {
-    // A booking for something on our list keeps the list's place; tickets with no place become a plain plan.
-    place = idea.place_id ? placeOut(findPlace(db, householdId, idea.place_id)) : null
-    if (!place && idea.kind === 'booking') place = await placeFromIdea(db, householdId, user, idea, keen)
-    const label = idea.kind === 'tickets' ? 'Tickets' : idea.kind === 'booking' ? 'Booking' : null
-    ;({ plan, meal } = createPlan(db, householdId, user, {
-      date: idea.date,
-      time: idea.time,
-      title: place ? undefined : idea.title,
-      placeId: place?.id ?? null,
-      label,
-      replaceMeal: body.replaceMeal === true,
-    }))
-  } else {
-    place = await placeFromIdea(db, householdId, user, idea, keen)
-  }
-  resolveIdea(db, idea.id, 'saved', user, place?.id)
-  return { idea: ideaOut(findIdea(db, householdId, idea.id)), place, plan, meal }
+  const done = withTx(db, () => {
+    const idea = findIdea(db, householdId, id)
+    if (idea.status !== 'new') throw new HttpError(409, idea.status === 'saved' ? 'Already saved' : 'That idea was ignored')
+    const keen = cleanKeen(db, householdId, body.keen) ?? [user.id]
+    let placeId = null
+    let made = {}
+    if (idea.date) {
+      // A booking for something on our list keeps the list's place; tickets with no place become a plain plan.
+      placeId = idea.place_id ? findPlace(db, householdId, idea.place_id).id : null
+      if (!placeId && idea.kind === 'booking') placeId = placeFromIdea(db, householdId, user, idea, keen)
+      made = createPlan(db, householdId, user, {
+        date: idea.date,
+        time: idea.time,
+        title: placeId ? undefined : idea.title,
+        placeId,
+        label: idea.kind === 'tickets' ? 'Tickets' : idea.kind === 'booking' ? 'Booking' : null,
+        replaceMeal: body.replaceMeal === true,
+      })
+    } else {
+      placeId = placeFromIdea(db, householdId, user, idea, keen)
+    }
+    resolveIdea(db, idea.id, 'saved', user, placeId)
+    return { id: idea.id, placeId, plan: made.plan ?? null, meal: made.meal ?? null }
+  })
+  const place = done.placeId ? await relocate(db, householdId, done.placeId) : null
+  return { idea: ideaOut(findIdea(db, householdId, done.id)), place, plan: done.plan, meal: done.meal }
 }
 
 export function ignoreIdea(db, householdId, user, id) {
@@ -716,10 +688,13 @@ export function statePayload(db, householdId, user) {
   return {
     members: members(db, householdId, user),
     settings: settings(db, householdId),
+    types: ownTypes(db, householdId),
     places: placesList(db, householdId),
     sits: sitsList(db, householdId),
     plans: plansList(db, householdId),
     ideas: ideasList(db, householdId),
+    films: filmsList(db, householdId),
+    box: boxList(db, householdId),
     accounts: accountsList(db, householdId),
     myVotes: db
       .prepare('SELECT target, keen FROM lw_votes WHERE household_id = ? AND user_id = ?')

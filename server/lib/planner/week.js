@@ -1,10 +1,13 @@
 /**
  * The weekly plan: one dinner slot per date (SPEC §6 "Meal planner").
  * App entries have a date; imported history does not, so it never shows here.
+ * A night with no entry of its own shows Laneway's dinner out, if there is one
+ * (lib/laneway/nights.js): that night belongs to Laneway and is not stored here.
  */
 import { randomUUID } from 'node:crypto'
 import { withTx } from '../../db.js'
 import { HttpError } from '../http.js'
+import { hideLanewayNight, lanewayNight, lanewayNights, moveLanewayNight } from '../laneway/nights.js'
 import { findDish } from './meals.js'
 
 export const SLOT = 'dinner'
@@ -59,16 +62,20 @@ export function entryPayload(db, row) {
   }
 }
 
+const slotRows = (db, householdId, start, end) =>
+  db.prepare('SELECT * FROM plan_entries WHERE household_id = ? AND slot = ? AND date BETWEEN ? AND ? ORDER BY date').all(householdId, SLOT, start, end)
+
 /** Nights from `start`, `days` of them (a week by default; the rolling plan asks for more). */
 export function weekPayload(db, householdId, start, days = 7) {
   const end = addDays(start, Math.max(1, Math.min(42, days)) - 1)
-  const rows = db
-    .prepare('SELECT * FROM plan_entries WHERE household_id = ? AND slot = ? AND date BETWEEN ? AND ? ORDER BY date')
-    .all(householdId, SLOT, start, end)
-  return { start, end, entries: rows.map((r) => entryPayload(db, r)) }
+  const rows = slotRows(db, householdId, start, end)
+  const taken = new Set(rows.map((r) => r.date))
+  const out = lanewayNights(db, householdId, start, end).filter((n) => !taken.has(n.date))
+  return { start, end, entries: [...rows, ...out].sort((a, b) => (a.date < b.date ? -1 : 1)).map((r) => entryPayload(db, r)) }
 }
 
-function slotRow(db, householdId, date) {
+/** A night's own entry (not Laneway's dinner out). */
+export function slotRow(db, householdId, date) {
   return db.prepare('SELECT * FROM plan_entries WHERE household_id = ? AND slot = ? AND date = ?').get(householdId, SLOT, date)
 }
 
@@ -107,7 +114,9 @@ export function setSlot(db, householdId, date, { kind = 'dish', dishId = null, o
   } else {
     freezerItemId = null
   }
-  const rawText = raw === null || raw === undefined ? null : String(raw).trim().slice(0, 200) || null
+  let rawText = raw === null || raw === undefined ? null : String(raw).trim().slice(0, 200) || null
+  // "Out" on a night Laneway already has as out: still out at the same place.
+  if (kind === 'out' && !rawText) rawText = lanewayNight(db, householdId, date)?.raw ?? null
   // Typed like a note, not matched to a meal yet: the words are the plan.
   const unmatched = kind === 'dish' && !dishId && Boolean(rawText)
   if ((kind === 'dish' && !unmatched) || kind === 'freezer') {
@@ -143,17 +152,30 @@ export function setSlot(db, householdId, date, { kind = 'dish', dishId = null, o
   })
 }
 
+/** Delete a night's own entry. Laneway's dinner out, if there is one, shows instead. */
+export function dropSlot(db, householdId, date) {
+  const existing = slotRow(db, householdId, date)
+  if (!existing) return
+  withTx(db, () => {
+    releaseFreezer(db, existing)
+    db.prepare('DELETE FROM plan_entries WHERE id = ?').run(existing.id)
+  })
+}
+
+/** Empty a night, whoever it belongs to. */
 export function clearSlot(db, householdId, date) {
   requireDay(date)
-  const existing = slotRow(db, householdId, date)
-  if (existing) releaseFreezer(db, existing)
-  db.prepare('DELETE FROM plan_entries WHERE household_id = ? AND slot = ? AND date = ?').run(householdId, SLOT, date)
+  withTx(db, () => {
+    dropSlot(db, householdId, date)
+    hideLanewayNight(db, householdId, date)
+  })
 }
 
 /**
  * Move a night to another date (drag and drop). Onto an empty night it moves;
  * onto a planned night the two swap. The entries themselves move, so options,
- * notes, reviews and freezer links go with them.
+ * notes, reviews and freezer links go with them. For a dinner out from Laneway
+ * the plan on our calendar moves (409 if it is booked for its date).
  */
 export function moveSlot(db, householdId, from, to) {
   requireDay(from, 'from')
@@ -162,13 +184,18 @@ export function moveSlot(db, householdId, from, to) {
   return withTx(db, () => {
     const a = slotRow(db, householdId, from)
     const b = slotRow(db, householdId, to)
-    if (!a && !b) return { moved: 0 }
+    const outA = a ? null : lanewayNight(db, householdId, from)
+    const outB = b ? null : lanewayNight(db, householdId, to)
+    const moved = [a ?? outA, b ?? outB].filter(Boolean).length
+    if (!moved) return { moved: 0 }
     const setDate = db.prepare("UPDATE plan_entries SET date = ?, updated_at = datetime('now') WHERE id = ?")
     // A parking date first: (household, date, slot) is unique.
     if (a) setDate.run('0001-01-01', a.id)
     if (b) setDate.run(from, b.id)
     if (a) setDate.run(to, a.id)
-    return { moved: (a ? 1 : 0) + (b ? 1 : 0), swapped: Boolean(a && b) }
+    if (outA) moveLanewayNight(db, outA, to)
+    if (outB) moveLanewayNight(db, outB, from)
+    return { moved, swapped: moved === 2 }
   })
 }
 
@@ -191,17 +218,17 @@ export function linkSlot(db, householdId, date, dishId, optionIds = []) {
   })
 }
 
-/** Copy a week's nights into another week's empty nights (never overwrites). */
+/** Copy a week's nights into another week's empty nights (never overwrites). A dinner out from Laneway happens once: not copied. */
 export function copyWeek(db, householdId, from, to) {
   requireDay(from, 'from')
   requireDay(to, 'to')
   let copied = 0
   withTx(db, () => {
-    const source = weekPayload(db, householdId, from).entries
+    const source = slotRows(db, householdId, from, addDays(from, 6)).map((r) => entryPayload(db, r))
     for (const e of source) {
       const offset = Math.round((Date.parse(`${e.date}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000)
       const date = addDays(to, offset)
-      if (slotRow(db, householdId, date)) continue
+      if (slotRow(db, householdId, date) || lanewayNight(db, householdId, date)) continue
       const id = randomUUID()
       db.prepare(
         `INSERT INTO plan_entries (id, household_id, date, slot, dish_id, kind, status, source, raw, note, updated_at)

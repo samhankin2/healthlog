@@ -5,13 +5,19 @@
  * reaching its goal, a streak finished, a watch activity the user said yes to.
  * `settle` is the only place squares cross themselves off, and runs after
  * every change.
+ *
+ * The five restaurants are places on the household's Laneway list: the entry
+ * points at one (`place_id`), and its name, area, address and map position are
+ * kept only there. What is Bingo's own (the card's details, the day) stays here.
  */
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { withTx } from '../../db.js'
 import { HttpError } from '../http.js'
 import { addDays, daysBetween, isISODate, today as serverToday } from '../metrics.js'
-import { geocode, lookupQuery, validCoords } from '../laneway/geo.js'
+import { lookupQuery, validCoords } from '../laneway/geo.js'
+import { insertPlace, patchPlace, relocate } from '../laneway/store.js'
+import { ensureHousehold } from '../planner/household.js'
 import { optionalString, requireString } from '../validate.js'
 import { goodreadsId, letterboxdName, tidyCountry } from './feeds.js'
 import { LINES, SQUARES, SQUARE_BY_KEY, YEAR, YEAR_END, YEAR_START } from './squares.js'
@@ -148,8 +154,21 @@ export function updateSquare(db, userId, key, body) {
 /* Entries                                                             */
 /* ------------------------------------------------------------------ */
 
+const PLACE_FIELDS = ['area', 'address', 'lat', 'lng']
+const ENTRIES = `SELECT b.*, p.household_id AS p_household, p.name AS p_name, p.area AS p_area, p.address AS p_address, p.lat AS p_lat, p.lng AS p_lng
+  FROM bg_entries b LEFT JOIN lw_places p ON p.id = b.place_id`
+
+/** A row as it reads: a restaurant's name and whereabouts come from its place. */
+function filled(row) {
+  if (!row?.p_name) return row
+  const data = parse(row.data, {})
+  for (const k of PLACE_FIELDS) if (row[`p_${k}`] !== null) data[k] = row[`p_${k}`]
+  return { ...row, title: row.p_name, data: JSON.stringify(data) }
+}
+const withoutPlace = (data) => Object.fromEntries(Object.entries(data).filter(([k]) => !PLACE_FIELDS.includes(k)))
+
 const entryRows = (db, userId) =>
-  db.prepare('SELECT * FROM bg_entries WHERE user_id = ? AND deleted_at IS NULL AND day BETWEEN ? AND ? ORDER BY day DESC, created_at DESC, id').all(userId, YEAR_START, YEAR_END)
+  db.prepare(`${ENTRIES} WHERE b.user_id = ? AND b.deleted_at IS NULL AND b.day BETWEEN ? AND ? ORDER BY b.day DESC, b.created_at DESC, b.id`).all(userId, YEAR_START, YEAR_END).map(filled)
 
 const entryPayload = (r) => {
   const { fed, lookups, ...data } = parse(r.data, {})
@@ -249,8 +268,8 @@ const merge = (old, next) => {
 
 function insertEntry(db, userId, e) {
   const id = randomUUID()
-  db.prepare('INSERT INTO bg_entries (id, user_id, kind, day, title, note, data, source, external_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-    id, userId, e.kind, e.day, e.title ?? '', e.note ?? null, JSON.stringify(merge({}, e.data ?? {})), e.source ?? 'hand', e.key ?? null, nowIso(),
+  db.prepare('INSERT INTO bg_entries (id, user_id, kind, day, title, note, data, source, external_key, place_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    id, userId, e.kind, e.day, e.title ?? '', e.note ?? null, JSON.stringify(merge({}, e.data ?? {})), e.source ?? 'hand', e.key ?? null, e.placeId ?? null, nowIso(),
   )
   return id
 }
@@ -264,6 +283,8 @@ function checkVeg(db, userId, month, notId) {
   const taken = vegInMonth(db, userId, month, notId)
   if (taken) throw new HttpError(409, `That month already has ${taken.title}`)
 }
+
+const titleMax = (kind) => (kind === 'restaurant' ? 120 : 200) // as long as a Laneway place's name
 
 /** Add an entry. Flags, train lines and journal weeks are one of each: adding one again updates it. */
 export function addEntry(db, userId, body, source = 'hand') {
@@ -285,7 +306,7 @@ export function addEntry(db, userId, body, source = 'hand') {
     e.data.code = body.code
     e.title = requireString(body.title, 'title', { max: 120 })
   } else {
-    e.title = requireString(body.title, 'title', { max: 200 })
+    e.title = requireString(body.title, 'title', { max: titleMax(kind) })
   }
   if (kind === 'practice') {
     if (!square(body.square).practice) throw new HttpError(400, 'That square has no practice log')
@@ -293,7 +314,8 @@ export function addEntry(db, userId, body, source = 'hand') {
   }
   if (kind === 'veg') checkVeg(db, userId, e.data.month)
   if (kind === 'restaurant') {
-    const five = db.prepare("SELECT id, title, json_extract(data, '$.n') AS n FROM bg_entries WHERE user_id = ? AND kind = 'restaurant' AND deleted_at IS NULL ORDER BY n").all(userId)
+    const five = db.prepare(`${ENTRIES} WHERE b.user_id = ? AND b.kind = 'restaurant' AND b.deleted_at IS NULL ORDER BY json_extract(b.data, '$.n')`).all(userId)
+      .map((r) => ({ id: r.id, title: filled(r).title, n: parse(r.data, {}).n }))
     const listed = five.find((r) => titleKey(r.title) === titleKey(e.title))
     // Claude can fill in the details of one that is there; in the app it is a slip.
     if (listed && body.been === false && source === 'claude') {
@@ -316,33 +338,65 @@ export function addEntry(db, userId, body, source = 'hand') {
     if (old) {
       const data = merge(parse(old.data, {}), e.data)
       db.prepare('UPDATE bg_entries SET note = ?, data = ?, deleted_at = NULL WHERE id = ?').run(body.note === undefined ? old.note : e.note, JSON.stringify(data), id)
-    } else id = insertEntry(db, userId, e)
+    } else {
+      if (kind === 'restaurant') Object.assign(e, { placeId: placeFor(db, userId, e.title, e.data), data: withoutPlace(e.data) })
+      id = insertEntry(db, userId, e)
+    }
     settle(db, userId)
     return id
   })
 }
 
-function ownEntry(db, userId, id) {
-  const row = db.prepare('SELECT * FROM bg_entries WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(id, userId)
-  if (!row) throw new HttpError(404, 'That entry is gone')
-  return row
+/** The household's Laneway place for a restaurant: the one of that name on our list (its blanks filled in), else a new one. */
+function placeFor(db, userId, name, { area, address, lat, lng }) {
+  const user = { id: userId }
+  const householdId = ensureHousehold(db, user)
+  const listed = db
+    .prepare("SELECT * FROM lw_places WHERE household_id = ? AND cat IN ('food', 'bar') AND archived_at IS NULL ORDER BY created_at, id")
+    .all(householdId)
+    .find((p) => titleKey(p.name) === titleKey(name))
+  if (!listed) return insertPlace(db, householdId, user, { name, area, address, lat, lng, cat: 'food', source: 'bingo' })
+  return patchPlace(db, householdId, listed.id, {
+    keen: [...new Set([...parse(listed.keen, []), userId])],
+    ...(listed.area ? {} : { area }),
+    ...(listed.address ? {} : { address }),
+    ...(listed.lat === null ? { lat, lng } : {}),
+  })
 }
 
-/** What to look a restaurant up by: its street address and suburb, else its name and suburb. */
-const whereabouts = (title, d) => lookupQuery({ name: title, area: d.area, address: d.address && (d.area && !d.address.toLowerCase().includes(d.area.toLowerCase()) ? `${d.address}, ${d.area}` : d.address) })
+/**
+ * Restaurants from before they were Laneway places, or whose owner has since
+ * changed household, get a place. Run at every start; normally there are none.
+ */
+export async function linkRestaurants(db) {
+  const rows = db
+    .prepare(
+      `${ENTRIES} WHERE b.kind = 'restaurant' AND b.deleted_at IS NULL AND NOT EXISTS (
+         SELECT 1 FROM household_members m WHERE m.user_id = b.user_id AND m.household_id = p.household_id)
+        ORDER BY b.created_at, b.id`,
+    )
+    .all()
+    .map(filled)
+  withTx(db, () => {
+    for (const r of rows) {
+      const data = parse(r.data, {})
+      db.prepare('UPDATE bg_entries SET place_id = ?, data = ? WHERE id = ?').run(placeFor(db, r.user_id, r.title.slice(0, 120), data), JSON.stringify(withoutPlace(data)), r.id)
+    }
+  })
+  for (const r of rows) await findOnMap(db, r.user_id, r.id)
+  return rows.length
+}
+
+function ownEntry(db, userId, id) {
+  const row = db.prepare(`${ENTRIES} WHERE b.id = ? AND b.user_id = ? AND b.deleted_at IS NULL`).get(id, userId)
+  if (!row) throw new HttpError(404, 'That entry is gone')
+  return filled(row)
+}
 
 /** Put a restaurant on the map if it isn't yet. A miss just leaves it off. */
 export async function findOnMap(db, userId, id) {
   const row = ownEntry(db, userId, id)
-  const d = parse(row.data, {})
-  if (row.kind !== 'restaurant' || d.lat != null) return
-  const query = whereabouts(row.title, d)
-  const hit = await geocode(db, query)
-  if (!hit) return
-  const now = ownEntry(db, userId, id) // it may have changed while we waited
-  const data = parse(now.data, {})
-  if (data.lat != null || whereabouts(now.title, data) !== query) return
-  db.prepare('UPDATE bg_entries SET data = ? WHERE id = ?').run(JSON.stringify({ ...data, lat: hit.lat, lng: hit.lng }), id)
+  if (row.place_id && row.p_lat === null) await relocate(db, row.p_household, row.place_id)
 }
 
 export function updateEntry(db, userId, id, body) {
@@ -351,22 +405,35 @@ export function updateEntry(db, userId, id, body) {
   let day = body.day === undefined ? row.day : cardDay(body.day, today)
   if (row.kind === 'restaurant' && body.been === true && parse(row.data, {}).todo) day = cardDay(body.day ?? today, today)
   if (row.kind === 'restaurant' && body.been === false) day = YEAR_START // no day until it has been eaten at
-  const data = merge(parse(row.data, {}), entryData(row.kind, row.kind === 'veg' && body.month === undefined ? { ...body, month: parse(row.data, {}).month } : body, day, today))
+  const fresh = entryData(row.kind, row.kind === 'veg' && body.month === undefined ? { ...body, month: parse(row.data, {}).month } : body, day, today)
+  const data = merge(parse(row.data, {}), fresh)
   if (row.kind === 'veg') checkVeg(db, userId, data.month, id)
   // A country the user picked stays picked: the lookup only fills blanks.
   if (row.kind === 'film' && body.country !== undefined) data.countryBy = 'hand'
-  const title = body.title === undefined ? row.title : requireString(body.title, 'title', { max: 200 })
-  if (row.kind === 'restaurant' && body.lat === undefined) {
-    const was = parse(row.data, {})
-    if (whereabouts(title, data) !== whereabouts(row.title, was)) delete data.lat, delete data.lng // findOnMap looks again
-  }
+  const title = body.title === undefined ? row.title : requireString(body.title, 'title', { max: titleMax(row.kind) })
   const note = body.note === undefined ? row.note : optionalString(body.note, 'note', { max: 20_000 })
   withTx(db, () => {
-    db.prepare('UPDATE bg_entries SET day = ?, title = ?, note = ?, data = ? WHERE id = ?').run(day, title, note, JSON.stringify(data), id)
+    if (row.kind === 'restaurant') savePlace(db, userId, row, title, data, fresh)
+    db.prepare('UPDATE bg_entries SET day = ?, title = ?, note = ?, data = ? WHERE id = ?').run(day, title, note, JSON.stringify(row.kind === 'restaurant' ? withoutPlace(data) : data), id)
     settle(db, userId)
   })
 }
 
+/** A restaurant's changed name or whereabouts, saved on its place. */
+function savePlace(db, userId, row, title, data, fresh) {
+  const householdId = ensureHousehold(db, { id: userId })
+  if (row.p_household !== householdId) {
+    db.prepare('UPDATE bg_entries SET place_id = ? WHERE id = ?').run(placeFor(db, userId, title, data), row.id)
+    return
+  }
+  const patch = Object.fromEntries(PLACE_FIELDS.filter((k) => fresh[k] !== undefined).map((k) => [k, fresh[k]]))
+  if (title !== row.title) patch.name = title
+  // Somewhere else now, with no pin given: findOnMap looks again.
+  if (fresh.lat === undefined && lookupQuery({ name: title, ...data }) !== lookupQuery({ name: row.title, ...parse(row.data, {}) })) Object.assign(patch, { lat: null, lng: null })
+  if (Object.keys(patch).length) patchPlace(db, householdId, row.place_id, patch)
+}
+
+/** Take an entry off the card. A restaurant's place stays on the Laneway list, as any other. */
 export function removeEntry(db, userId, id) {
   const row = ownEntry(db, userId, id)
   withTx(db, () => {

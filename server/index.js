@@ -44,6 +44,7 @@ import { scheduleBackups } from './lib/backup.js'
 import { scheduleGarminSync } from './lib/garmin.js'
 import { scheduleCronometerSync } from './lib/cronometer.js'
 import { scheduleCorosSync } from './lib/coros.js'
+import { linkRestaurants } from './lib/bingo/store.js'
 import { scheduleBingoSync } from './lib/bingo/sync.js'
 import { clientIp, requestsByIp } from './lib/ratelimit.js'
 
@@ -353,6 +354,7 @@ export function start() {
   const stopCronometer = scheduleCronometerSync(db)
   const stopCoros = scheduleCorosSync(db)
   const stopBingo = scheduleBingoSync(db)
+  linkRestaurants(db).catch((err) => console.error(`[bingo] restaurants not linked to Laneway: ${err.message}`))
 
   const server = createServer()
   server.listen(port, host, () => {

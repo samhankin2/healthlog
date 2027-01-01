@@ -700,8 +700,11 @@ CREATE TABLE IF NOT EXISTS lw_places (            -- a place, activity or event 
   id           TEXT PRIMARY KEY,
   household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
   name         TEXT NOT NULL,
-  cat          TEXT NOT NULL DEFAULT 'food',      -- food | activity | event
-  drinks       INTEGER NOT NULL DEFAULT 0,        -- food that is somewhere for a drink (date night's last stop)
+  cat          TEXT NOT NULL DEFAULT 'food',      -- food | bar | activity | event | a key in lw_types
+  drinks       INTEGER NOT NULL DEFAULT 0,        -- unused: a food place for a drink, before bar was a type
+  tags         TEXT NOT NULL DEFAULT '[]',        -- JSON: ["Hiking"]
+  days         TEXT NOT NULL DEFAULT '[]',        -- JSON: weekdays it is open or on, 0 = Monday; [] = any day
+  price        TEXT,                              -- in words: "$39", "From $25", "Free"
   area         TEXT,                              -- "Fitzroy", "CBD, Little Bourke St"
   address      TEXT,
   lat          REAL,
@@ -709,7 +712,7 @@ CREATE TABLE IF NOT EXISTS lw_places (            -- a place, activity or event 
   geo          TEXT,                              -- where lat/lng came from: link | lookup | set
   link         TEXT,                              -- Instagram post, Maps link or website
   note         TEXT,
-  source       TEXT NOT NULL DEFAULT 'app',       -- app | share | instagram | gmail | swipe | deal | claude
+  source       TEXT NOT NULL DEFAULT 'app',       -- app | share | instagram | gmail | swipe | deal | claude | bingo
   keen         TEXT NOT NULL DEFAULT '[]',        -- JSON: user ids of who is keen
   tried_at     TEXT,
   rating       INTEGER,                           -- 1-5 once tried
@@ -748,7 +751,7 @@ CREATE TABLE IF NOT EXISTS lw_plans (             -- something on our calendar (
   place_id      TEXT REFERENCES lw_places(id) ON DELETE SET NULL,
   label         TEXT,                             -- Plan | Date | Tickets | Booking
   dinner_out    INTEGER NOT NULL DEFAULT 0,       -- 1: that night's dinner is eating out (meal plan)
-  meal_entry_id TEXT,                             -- the plan_entries row we set to "out", if we did
+  meal_cleared  INTEGER NOT NULL DEFAULT 0,       -- 1: taken off the meal plan there (still a dinner out on our calendar)
   note          TEXT,
   created_by    TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at    TEXT NOT NULL DEFAULT (datetime('now')),
@@ -766,7 +769,11 @@ CREATE TABLE IF NOT EXISTS lw_ideas (             -- a suggestion waiting for a 
   title        TEXT NOT NULL,
   caption      TEXT,
   cat          TEXT NOT NULL DEFAULT 'food',
-  drinks       INTEGER NOT NULL DEFAULT 0,
+  drinks       INTEGER NOT NULL DEFAULT 0,        -- unused, as on lw_places
+  tags         TEXT NOT NULL DEFAULT '[]',
+  days         TEXT NOT NULL DEFAULT '[]',
+  price        TEXT,
+  box_id       TEXT,                              -- found from this thing in the box (lw_box)
   area         TEXT,
   address      TEXT,
   lat          REAL,
@@ -803,6 +810,45 @@ CREATE TABLE IF NOT EXISTS lw_accounts (          -- Instagram accounts we follo
   created_at   TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (household_id, handle)
 );
+
+CREATE TABLE IF NOT EXISTS lw_types (             -- our own types of place, beside food, bar, activity and event
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  key          TEXT NOT NULL,                     -- what lw_places.cat holds: my-shops
+  name         TEXT NOT NULL,
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (household_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS lw_films (             -- films to watch
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  title        TEXT NOT NULL,
+  year         INTEGER,
+  where_on     TEXT,                              -- "Netflix", "at the cinema"
+  note         TEXT,
+  link         TEXT,
+  keen         TEXT NOT NULL DEFAULT '[]',        -- JSON: user ids
+  watched_at   TEXT,
+  rating       INTEGER,                           -- 1-5 once watched
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_lw_films_household ON lw_films(household_id);
+
+CREATE TABLE IF NOT EXISTS lw_box (               -- a screenshot or link waiting for Claude to look it up
+  id           TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  url          TEXT,                              -- null: it is a picture, DATA_DIR/photos/box-<id>.jpg
+  note         TEXT,                              -- our words about it
+  status       TEXT NOT NULL DEFAULT 'new',       -- new | stuck (Claude can't tell) | done
+  reply        TEXT,                              -- Claude's words
+  found        TEXT NOT NULL DEFAULT '[]',        -- JSON: names of what it led to
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  done_at      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_lw_box_household ON lw_box(household_id, status);
 
 CREATE TABLE IF NOT EXISTS lw_settings (
   household_id TEXT PRIMARY KEY REFERENCES households(id) ON DELETE CASCADE,
@@ -984,6 +1030,47 @@ export function migrate(db) {
     notes: 'TEXT', // project: the running notes, kept by AI from what we say, editable
   })
   migrateRatingWantsToList(db)
+  migrateLanewayNights(db)
+  migrateLanewayBars(db)
+  addColumns(db, 'bg_entries', { place_id: 'TEXT REFERENCES lw_places(id) ON DELETE SET NULL' }) // a restaurant's place on the Laneway list
+  db.exec('CREATE INDEX IF NOT EXISTS idx_bg_entries_place ON bg_entries(place_id) WHERE place_id IS NOT NULL')
+}
+
+/**
+ * Laneway used to copy a dinner out into `plan_entries` (`meal_entry_id`); now
+ * the meal plan reads it from `lw_plans` (lib/laneway/nights.js). Drop the
+ * copies, and keep every night looking as it does: a copy that was cleared or
+ * moved in the meal plan stays off its old date, and a moved one stays as a
+ * night of its own. The old column is emptied, not dropped, so the previous
+ * version still runs if a deploy rolls back.
+ */
+function migrateLanewayNights(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(lw_plans)').all().map((c) => c.name))
+  if (cols.has('meal_cleared')) return
+  withTx(db, () => {
+    db.exec(`
+      ALTER TABLE lw_plans ADD COLUMN meal_cleared INTEGER NOT NULL DEFAULT 0;
+      UPDATE lw_plans SET meal_cleared = 1
+       WHERE dinner_out = 1 AND meal_entry_id IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM plan_entries e WHERE e.household_id = lw_plans.household_id AND e.slot = 'dinner' AND e.date = lw_plans.date);
+      DELETE FROM plan_entries WHERE kind = 'out' AND note = 'From Laneway' AND EXISTS (
+         SELECT 1 FROM lw_plans p WHERE p.meal_entry_id = plan_entries.id AND p.household_id = plan_entries.household_id
+            AND p.dinner_out = 1 AND p.date = plan_entries.date);
+      UPDATE lw_plans SET meal_entry_id = NULL;
+    `)
+  })
+}
+
+/** Bar became a type: a food place ticked "somewhere for a drink" is one now. Once, as tags, days and prices arrive. */
+function migrateLanewayBars(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(lw_places)').all().map((c) => c.name))
+  if (cols.has('price')) return
+  const added = { tags: "TEXT NOT NULL DEFAULT '[]'", days: "TEXT NOT NULL DEFAULT '[]'", price: 'TEXT' }
+  withTx(db, () => {
+    addColumns(db, 'lw_ideas', { ...added, box_id: 'TEXT' })
+    addColumns(db, 'lw_places', added)
+    for (const table of ['lw_places', 'lw_ideas']) db.exec(`UPDATE ${table} SET cat = 'bar' WHERE cat = 'food' AND drinks = 1`)
+  })
 }
 
 /**
@@ -1101,16 +1188,17 @@ export function closeDb() {
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-/** Run `fn` inside a transaction, rolling back on error. */
+/** Run `fn` (not async) inside a transaction, rolling back on error. Inside another one it is a savepoint: part of the outer transaction. */
 export function withTx(db, fn) {
-  db.exec('BEGIN')
+  const nested = db.isTransaction
+  db.exec(nested ? 'SAVEPOINT nested' : 'BEGIN')
   try {
     const result = fn()
-    db.exec('COMMIT')
+    db.exec(nested ? 'RELEASE nested' : 'COMMIT')
     return result
   } catch (err) {
     try {
-      db.exec('ROLLBACK')
+      db.exec(nested ? 'ROLLBACK TO nested; RELEASE nested' : 'ROLLBACK')
     } catch {
       /* ignore */
     }

@@ -123,8 +123,9 @@ async function callTool(params, call) {
   const problem = argumentProblem(tool, args)
   if (problem) return { result: { content: [{ type: 'text', text: problem }], isError: true } }
   try {
-    const out = await tool.run(args, call)
-    return { result: { content: [{ type: 'text', text: JSON.stringify(out ?? {}) }] } }
+    const { image, ...out } = (await tool.run(args, call)) ?? {}
+    // A route's `image` ({ mimeType, data: base64 }) goes as a picture Claude can look at, not as text.
+    return { result: { content: [{ type: 'text', text: JSON.stringify(out) }, ...(image ? [{ type: 'image', ...image }] : [])] } }
   } catch (err) {
     if (err instanceof ToolError) return { result: { content: [{ type: 'text', text: err.message }], isError: true } }
     console.error(`[mcp] tool ${tool.name} failed:`, err)

@@ -13,11 +13,15 @@ import { asObject } from '../lib/validate.js'
 import { today } from '../lib/metrics.js'
 import { ensureHousehold } from '../lib/planner/household.js'
 import { Limiter } from '../lib/ratelimit.js'
-import { unfurl } from '../lib/laneway/geo.js'
+import { readRawBody } from '../lib/planner/photos.js'
+import { addLink, addPicture, itemForClaude, pictureBytes, removeItem, updateItem } from '../lib/laneway/box.js'
+import { addFilm, removeFilm, updateFilm } from '../lib/laneway/films.js'
+import { unfurl } from '../lib/laneway/links.js'
 import {
-  acceptIdea, addAccount, addIdea, archivePlace, createPlace, createPlan, deletePlan, deleteSit, ignoreIdea, removeAccount,
-  resyncMeals, saveSit, setSettings, statePayload, swipe, updatePlace, updatePlan,
+  acceptIdea, addAccount, addIdea, archivePlace, cleanKeen, createPlace, createPlan, deletePlan, deleteSit, ignoreIdea, removeAccount,
+  saveSit, setSettings, statePayload, swipe, updatePlace, updatePlan,
 } from '../lib/laneway/store.js'
+import { addType, removeType, renameType } from '../lib/laneway/types.js'
 
 function ctx(req) {
   const user = requireUser(req)
@@ -26,8 +30,9 @@ function ctx(req) {
 }
 
 const MIN = 60_000
-// Reading a link fetches a page from Instagram / Google: keep it gentle.
+// Reading a link fetches someone's page: keep it gentle.
 const unfurlByUser = new Limiter({ max: 30, windowMs: 15 * MIN })
+const boxByUser = new Limiter({ max: 120, windowMs: 15 * MIN })
 
 export function registerLanewayRoutes(router) {
   router.get('/api/laneway/state', async ({ req, res }) => {
@@ -39,9 +44,7 @@ export function registerLanewayRoutes(router) {
     const { db, householdId } = ctx(req)
     const body = asObject(await readJsonBody(req))
     if (body.mealSync !== undefined && typeof body.mealSync !== 'boolean') throw new HttpError(400, 'mealSync must be true or false')
-    const settings = setSettings(db, householdId, { mealSync: body.mealSync })
-    const marked = body.mealSync === true ? resyncMeals(db, householdId, today()) : 0
-    sendJson(res, 200, { ok: true, settings, marked })
+    sendJson(res, 200, { ok: true, ...setSettings(db, householdId, { mealSync: body.mealSync }, today()) })
   })
 
   /* ---------- places on our list ---------- */
@@ -61,6 +64,75 @@ export function registerLanewayRoutes(router) {
   router.delete('/api/laneway/places/:id', async ({ req, res, params }) => {
     const { db, householdId } = ctx(req)
     sendJson(res, 200, { ok: true, ...archivePlace(db, householdId, params.id) })
+  })
+
+  /* ---------- our own types ---------- */
+
+  router.post('/api/laneway/types', async ({ req, res }) => {
+    const { user, db, householdId } = ctx(req)
+    sendJson(res, 201, { ok: true, ...addType(db, householdId, user, asObject(await readJsonBody(req))) })
+  })
+
+  router.put('/api/laneway/types/:key', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ...renameType(db, householdId, params.key, asObject(await readJsonBody(req))) })
+  })
+
+  router.delete('/api/laneway/types/:key', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ...removeType(db, householdId, params.key) })
+  })
+
+  /* ---------- films to watch ---------- */
+
+  router.post('/api/laneway/films', async ({ req, res }) => {
+    const { user, db, householdId } = ctx(req)
+    const out = addFilm(db, householdId, user, asObject(await readJsonBody(req)), (v) => cleanKeen(db, householdId, v))
+    sendJson(res, out.created ? 201 : 200, { ok: true, ...out })
+  })
+
+  router.put('/api/laneway/films/:id', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, film: updateFilm(db, householdId, params.id, asObject(await readJsonBody(req)), (v) => cleanKeen(db, householdId, v)) })
+  })
+
+  router.delete('/api/laneway/films/:id', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ...removeFilm(db, householdId, params.id) })
+  })
+
+  /* ---------- the box: screenshots and links for Claude to look up ---------- */
+
+  // Body: the JPEG itself (the phone shrinks it first), or { url, note? } for a link.
+  router.post('/api/laneway/box', async ({ req, res }) => {
+    const { user, db, householdId } = ctx(req)
+    boxByUser.consume(user.id)
+    const picture = /^image\//.test(String(req.headers['content-type'] ?? ''))
+    const item = picture ? addPicture(db, householdId, user, await readRawBody(req)) : addLink(db, householdId, user, asObject(await readJsonBody(req)))
+    sendJson(res, 201, { ok: true, item })
+  })
+
+  // For the connector: one item (or "next") with its picture in the JSON.
+  router.get('/api/laneway/box/:id', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ...itemForClaude(db, householdId, params.id) })
+  })
+
+  router.get('/api/laneway/box/:id/picture', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    const data = pictureBytes(db, householdId, params.id)
+    res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': String(data.length), 'cache-control': 'private, max-age=31536000, immutable' })
+    res.end(data)
+  })
+
+  router.put('/api/laneway/box/:id', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, item: updateItem(db, householdId, params.id, asObject(await readJsonBody(req))) })
+  })
+
+  router.delete('/api/laneway/box/:id', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ...removeItem(db, householdId, params.id) })
   })
 
   /* ---------- house sits ---------- */
@@ -150,6 +222,6 @@ export function registerLanewayRoutes(router) {
     const url = String(body.url ?? '').slice(0, 1000)
     const text = String(body.text ?? '').slice(0, 3000)
     if (!url.trim() && !text.trim()) throw new HttpError(400, 'Give a link or some text')
-    sendJson(res, 200, { ok: true, draft: await unfurl(url, text) })
+    sendJson(res, 200, { ok: true, draft: await unfurl(url, text, { today: today() }) })
   })
 }

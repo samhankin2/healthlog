@@ -67,8 +67,10 @@ server/               API — node:http + node:sqlite, zero runtime dependencies
   lib/partners.js     partner link (mutual by email); routes/sharing.js: share a meal, inbox, accept/dismiss
   lib/oauth.js        OAuth for the MCP connector; routes/oauth.js: sign-in page, token endpoint
   lib/mcpTools.js     MCP tool catalogue; routes/mcp.js runs each tool through the real routes
-  lib/laneway/        Laneway (the laneway frontend's API): store.js list/sits/calendar/ideas + the meal
-                      plan's "out" nights; geo.js Maps-link coordinates, Nominatim lookups, link unfurl
+  lib/laneway/        Laneway (the laneway frontend's API): store.js list/sits/calendar/ideas; nights.js its
+                      dinners out as the meal plan shows them; types.js types and tags; films.js the watchlist;
+                      box.js screenshots and links for Claude to look up; links.js reads a link's page (public
+                      addresses only); geo.js Maps-link coordinates, Nominatim lookups; fields.js input checks
   lib/bingo/          Bingo (the bingo frontend's API): squares.js the 36 squares, store.js every rule,
                       feeds.js Letterboxd/Goodreads/Wikidata, sync.js schedule, push.js reminders
 sync/
@@ -100,7 +102,8 @@ qa/                   smoke / API / browser checks; run-all.mjs is `npm test`, w
                       mcp-test.mjs: MCP connector - OAuth sign-in, every tool, refresh, scoping
                       target-periods-test.mjs: dated calorie targets - routes, overlaps, per-day dashboard targets
                       laneway-api-test.mjs: Laneway API with a fake Nominatim - list, sits, calendar,
-                      meal-plan out nights and conflicts, ideas, swipes, scoping
+                      meal-plan out nights and conflicts, ideas, swipes, scoping, types and tags, films,
+                      the box, reading links (saved pages, no web)
                       bingo-api-test.mjs: Bingo API with fake feeds and a movable day - counts, streaks,
                       watch matches, sync, reminders, MCP tools
 ```

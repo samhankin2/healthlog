@@ -361,19 +361,29 @@ stock, photos and shopping lists; every planner table carries `household_id`.
 
 Laneway (§6 "Laneway") stores its data per meal-planner **household**, so
 the two linked partners share it. `lw_places`: a place, activity or event on
-our list (`name`, `cat` food|activity|event, `drinks` 1 for somewhere for a
-drink, `area`, `address`, `lat`/`lng` with `geo` link|lookup|set, `link`,
+our list (`name`, `cat` food|bar|activity|event or a key in `lw_types`, `tags`
+JSON array of words, `days` JSON array of weekdays it is open or on, 0–6 Monday
+first, `[]` any day, `price` in words, `area`, `address`, `lat`/`lng` with `geo` link|lookup|set, `link`,
 `note`, `source`, `keen` JSON array of member ids, `tried_at`, `rating` 1–5,
 `deal` JSON `{title, when, days[0–6 Monday first], ends, until, source, url}`,
 `event_date`/`event_time` for an event's own date, `archived_at`).
 `lw_sits`: a house sit (`name`, `address`, `lat`/`lng`, `start_date`,
 `end_date`). `lw_plans`: our own calendar, kept apart from Google Calendar
 (`date`, `time` HH:MM or null, `title`, `place_id` set null, `label`,
-`dinner_out`, `meal_entry_id` the `plan_entries` row we marked "out").
+`dinner_out`, `meal_cleared` 1 when that dinner was cleared in the meal plan).
 `lw_ideas`: a suggestion waiting for a yes (`source`
 instagram|gmail|share|claude|deal, `kind` post|booking|tickets|newsletter|offer,
 `handle`, `subject`, `title`, `caption`, place fields, `date`/`time`, `deal`,
-`place_id`, `status` new|saved|ignored, `external_key` unique per household).
+`tags`/`days`/`price` as on a place, `box_id` what in the box it was found
+from, `place_id`, `status` new|saved|ignored, `external_key` unique per
+household). `drinks` on both tables is unused: a food place for a drink, before
+`bar` was a type (`migrateLanewayBars` turned them into bars, once).
+`lw_types` (`household_id`, `key` `my-<slug>`, `name`): our own types.
+`lw_films`: the watchlist (`title`, `year`, `where_on`, `note`, `link`, `keen`,
+`watched_at`, `rating` 1–5). `lw_box`: a screenshot or link waiting for Claude
+(`url`, null for a picture, which is `DATA_DIR/photos/box-<id>.jpg` and so in
+the backup; `note`, `status` new|stuck|done, `reply`, `found` JSON array of
+names, `done_at`; a settled one is deleted after 14 days, picture too).
 `lw_votes` (`target` idea:&lt;id&gt;|place:&lt;id&gt;, `user_id`, `keen`): swipe to
 decide. `lw_accounts` (`household_id`, `handle`): Instagram accounts we
 follow. `lw_settings` (`meal_sync`, default on). `lw_geocache` (`query`
@@ -382,7 +392,8 @@ All `lw_*` tables with `household_id` move with a household merge.
 
 ### Bingo tables
 
-Bingo (§6 "Bingo") belongs to one **user**, never the household. The 36
+Bingo (§6 "Bingo") belongs to one **user**, never the household, except that
+its restaurants are places on the household's Laneway list. The 36
 squares themselves are code (`server/lib/bingo/squares.js`), not rows.
 `bg_settings`: `tz` (the phone's time zone; every "today" is worked out in it),
 `letterboxd` username and `goodreads` profile id, each with `*_synced_at`,
@@ -392,7 +403,8 @@ been touched: `year`, `key`, `rule` "what counts" when edited, `note`,
 uncrossed by hand). `bg_entries`: one film, book, bake, restaurant, cuisine, date,
 vegetable, journal week, flag, train line or practice try (`kind`, `day`,
 `title`, `note`, `data` JSON of the kind's own fields, `source`
-hand|letterboxd|goodreads|claude, `external_key` unique per user — `lb:<id>`,
+hand|letterboxd|goodreads|claude, `place_id` a restaurant's `lw_places` row,
+the only home of its name, area, address and map position, `external_key` unique per user — `lb:<id>`,
 `gr:<review>`, `week:<Monday>`, `flag:<code>`, `line:<code>` — and `deleted_at`,
 kept for feed rows so a sync never brings a removed one back). `bg_shelf`:
 books already on the Goodreads shelf when it was connected. `bg_runs`: one go
@@ -1146,6 +1158,8 @@ GET    /api/planner/week?start=YYYY-MM-DD -> 200 { ok:true, week:{ start, end, e
 PUT    /api/planner/slots/:date { kind:'dish'|'out'|'leftovers'|'takeaway', dishId?, optionIds?, note?, raw? }
                                     -> 200 { ok:true, entry }   # one dinner per date; replaces it
 DELETE /api/planner/slots/:date    -> 200 { ok:true, cleared }
+                                       # a night without its own entry shows Laneway's dinner out (§6 "Laneway"),
+                                       # id `laneway:<plan id>`; replacing, clearing and moving it work the same
 GET    /api/planner/plans                 -> 200 { ok:true, plans:[{ id, start, nights, end }] }   # newest first;
                                        # the newest is the current plan
 POST   /api/planner/plans { start, nights=7 } -> 200 { ok:true, plan, plans }   # start a plan on any night
@@ -1369,18 +1383,22 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
 
 ### Laneway
 
-Sam and Chloe's Melbourne list: food, activities and events to try, their
-house sits, their own calendar and ideas waiting for a yes. The client is
+Sam and Chloe's Melbourne list: food, bars, activities and events to try,
+their house sits, their own calendar, films to watch and ideas waiting for a
+yes. The client is
 the separate **laneway** frontend (its own repo and Pages site, same origin
 as this one; same sign-in token). Every route resolves the caller's
 household as the meal planner does (`ensureHousehold`) and scopes to it.
 ```
 GET    /api/laneway/state      -> 200 { ok, members:[{id,name,me}], settings:{mealSync}, places[], sits[], plans[],
                                         ideas[] (new + settled in the last 14 days, each with votes[]), accounts['@h'],
-                                        myVotes:[{target,keen}] }
-PUT    /api/laneway/settings { mealSync } -> 200 { ok, settings, marked }   # on: marks upcoming dinners out
-POST   /api/laneway/places { name, cat?, drinks?, area?, address?, lat?, lng?, link?, note?, source?, keen?,
+                                        myVotes:[{target,keen}], types:[{key,name}] (our own only), films[],
+                                        box[] (waiting, then settled in the last 14 days) }
+PUT    /api/laneway/settings { mealSync } -> 200 { ok, settings, marked }   # marked: nights from today on the meal
+                             # plan now shows as out and didn't before
+POST   /api/laneway/places { name, cat?, tags?, days?, price?, boxId?, area?, address?, lat?, lng?, link?, note?, source?, keen?,
                              tried?, rating?, deal?, eventDate?, eventTime? } -> 201 { ok, place }
+                             # cat: a built-in type, or our own by key or name. days: 0–6, all seven = []
                              # keen defaults to the caller. No lat/lng: a Maps link's coordinates, else a
                              # lookup of address or "name, area" (Nominatim, GEOCODE_URL, cached)
 PUT    /api/laneway/places/:id { any of the above }  -> 200 { ok, place }   # rating marks tried; tried:false clears it
@@ -1391,30 +1409,47 @@ POST   /api/laneway/plans { date, time?, title?|placeId, label?, dinnerOut?, not
                              -> 201 { ok, plan, meal:{ status:'set'|'already'|'conflict'|'off'|'none', planned? } }
 PUT    /api/laneway/plans/:id { same, all optional } -> 200 { ok, plan, meal }
 DELETE /api/laneway/plans/:id -> 200 { ok, removed }
-POST   /api/laneway/ideas { source, kind?, title, caption?, cat?, area?, address?, url?, handle?, subject?, date?, time?,
+POST   /api/laneway/ideas { source, kind?, title, caption?, cat?, tags?, days?, price?, boxId?, area?, address?, url?, handle?, subject?, date?, time?,
                             deal?, placeId?, externalKey? } -> 201 { ok, idea, created:true } | 200 created:false (same key)
 POST   /api/laneway/ideas/:id/accept { keen?, replaceMeal? } -> 200 { ok, idea, place, plan, meal }   # 409 settled
 POST   /api/laneway/ideas/:id/ignore -> 200 { ok, idea }
 POST   /api/laneway/swipes { type:'idea'|'place', id, keen } -> 200 { ok, match, place }
 POST   /api/laneway/accounts { handle } -> 200 { ok, accounts };  DELETE /api/laneway/accounts/:handle
 POST   /api/laneway/unfurl { url?, text? } -> 200 { ok, draft:{ url, name, area, address, caption, handle, lat, lng, cat,
-                             drinks, source } }   # fetches only instagram.com and Google Maps hosts (no SSRF);
-                             # 30 per 15 min per user
+                             source, price, days[], tags[], eventDate, eventTime, more[], film:{title,year}|null,
+                             read:'page'|'blocked'|'none' } }   # 30 per 15 min per user
+POST   /api/laneway/types { name } -> 201 { ok, type:{key,name} };  PUT /api/laneway/types/:key { name }   # at most 20
+DELETE /api/laneway/types/:key -> 200 { ok, removed }   # 409 while anything still has that type
+POST   /api/laneway/films { title, year?, where?, note?, link?, keen?, boxId? } -> 201 { ok, film, created:true }
+                             # already waiting: 200 created:false, the caller is keen too and blanks are filled
+PUT    /api/laneway/films/:id { any of the above, watched?, rating? };  DELETE /api/laneway/films/:id
+POST   /api/laneway/box      image/jpeg body (at most 104,000 bytes), or { url, note? } -> 201 { ok, item }
+GET    /api/laneway/box/:id  (or "next", the oldest waiting) -> 200 { ok, item, waiting, image?:{mimeType,data} }
+GET    /api/laneway/box/:id/picture -> the JPEG
+PUT    /api/laneway/box/:id { note?, status?, reply? }   # a new note on a stuck one puts it back to new
+DELETE /api/laneway/box/:id
 ```
 
 Rules:
 
-- **A dinner out reaches the meal plan.** A plan with `dinnerOut` (default:
-  a food place, not `drinks`, with no time or 17:00 or later) marks that
-  night `kind:'out'`, `raw:'Out: <title>'`, `note:'From Laneway'` when the
-  night is empty. A night with a meal planned is left alone and reported as
-  `conflict` (the client asks; `replaceMeal:true` swaps it). Deleting, moving
-  or un-dinnering the plan clears the night only if it is still the "out" we
-  set and no other dinner-out plan is on that date (then that one takes it
-  over). `mealSync:false` stops all of this; turning it on marks upcoming
-  dinners out, never over a planned meal.
+- **Laneway owns a dinner out; the meal plan shows it.** A plan with
+  `dinnerOut` (default: a food place, not a bar, with no time or 17:00 or
+  later) is read into the meal plan as that night (`kind:'out'`,
+  `raw:'Out: <title>'`, `note:'From Laneway'`; `lib/laneway/nights.js`) and
+  never copied into `plan_entries`, so the two can't disagree. A night's own
+  entry wins: a planned meal is left alone and reported as `conflict` (the
+  client asks; `replaceMeal:true` drops the meal). `inMealPlan` is worked out
+  on every read.
+- **Changed in the meal plan.** Replacing the night hides the dinner out
+  behind the meal. Clearing it sets `meal_cleared`: still on our calendar, no
+  longer in the meal plan, until the plan is moved or saved with
+  `dinnerOut:true`, or the link is turned on again. Moving (or swapping) it
+  changes the plan's date, except a `Booking`, `Tickets` or an event on its own
+  `event_date`, which answers `409` and moves nothing. Copying a week leaves it
+  out. `mealSync:false` hides every dinner out from the meal plan.
 - **Ideas need a yes.** Nothing from Instagram, Gmail or Claude lands on the
-  list or calendar until someone taps Save / Add. A booking or tickets idea
+  list or calendar until someone taps Save / Add (once: the second of two
+  phones gets `409`). A booking or tickets idea
   with a date becomes a plan (a booking also makes or reuses the place);
   anything else becomes a place. `externalKey` (or the URL) makes adding
   idempotent, so an ignored find never comes back.
@@ -1424,6 +1459,22 @@ Rules:
   inbox, so finds arrive three ways: the share sheet (the PWA's share target
   posts to `#/share`), a pasted link (unfurl), and the MCP connector's
   `laneway_add_idea` (Claude reading Gmail or a post with the user).
+- **Any link** (`lib/laneway/links.js`). The page's own schema.org data first
+  (name, address, offers, dates, opening hours), then its preview tags, then a
+  price in plain words, only if it is the one amount on the page. No AI. What
+  has no field of its own (venue, hours, when it ends) is in `more`. Only
+  public addresses are fetched: http(s) on the usual ports, no IP literals, bare
+  names or logins; the address the name resolves to is checked and is the one
+  connected to, again on every redirect; 2 MB and 9 s at most. A site that
+  refuses is `read:'blocked'`, and the client offers the box instead.
+- **The box is read by Claude, not by this server.** Screenshots and links wait
+  there until one of us tells Claude "go through my Laneway box": that runs on
+  our own Claude plan over the MCP connector, never on the server's AI key.
+  `laneway_box_next` hands over one thing at a time, a picture as an MCP image
+  (Claude takes about 150,000 characters a result, hence the size limit).
+  Adding an idea, place or film with `boxId` settles it; `laneway_box_reply`
+  asks us something (`stuck`) or closes it. Finds are ideas, so they still need
+  a yes.
 
 ### Bingo
 
@@ -1461,6 +1512,15 @@ GET  /api/bingo/push-key | POST /api/bingo/push { endpoint }
   them the server looks up the address (or name and suburb) once, as Laneway
   does, and again if those change. From Claude, `been: false` on a listed name
   updates its details.
+- **Each is a place on the Laneway list** (`place_id`): the food place of that
+  name on the household's list, its blanks filled in, or a new one (`source`
+  bingo, the user keen). Both partners see it. Name, area, address and map
+  position are read from it and written to it, so an edit in either app is the
+  same edit. A place's `bingo` is `[{ userId, day|null }]`; crossed off on a card
+  reads as `tried` (worked out, so uncrossing undoes it), and `tried:false` is
+  then a `409`, as is removing a place that is among someone's five. Tried in
+  Laneway never crosses off the card. Taken off the five, it stays on the list.
+  `linkRestaurants` gives older rows their place when the server starts.
 - **Cuisines** count once each, from `cuisine` entries or a restaurant's own
   `cuisine` (set only when it was new to the user).
 - **Streaks** are continuous. A past day not crossed off is reported in
@@ -1506,7 +1566,8 @@ token is accepted; without one, the `401` in §5 "MCP connector".
 `server/lib/mcpTools.js` lists them; `tools/call` checks the arguments against
 the tool's schema (required, type, enum, date pattern, no unknown keys), then
 runs the real route handler in-process with the caller's token and returns the
-route's JSON (minus `ok`) as text. A route's `4xx` comes back as a tool result
+route's JSON (minus `ok`) as text; an `image` in it goes out as an MCP image
+part instead. A route's `4xx` comes back as a tool result
 with `isError: true` and the route's message; a `5xx` as a generic error.
 Validation, household scoping and rate limits are therefore the app's own.
 
@@ -1518,6 +1579,7 @@ Validation, household scoping and rate limits are therefore the app's own.
 | Garmin (read-only) | `list_activities`, `get_daily_activity`, `get_garmin_status` — no sync tool (§6 "Garmin" login rules) |
 | Meal plan | `get_household`, `get_meal_plan` (no `start` → the current plan), `list_meal_plans`, `start_meal_plan`, `set_dinner`, `clear_dinner`, `move_dinner`, `list_planner_meals`, `add_planner_meal`, `rate_meal`, `get_meal_history` |
 | Want to make | `list_wants`, `add_want`, `update_want`, `delete_want` |
+| Laneway | `laneway_overview`, `laneway_add_idea`, `laneway_add_place`, `laneway_add_film`, `laneway_plan`, `laneway_box_next`, `laneway_box_reply` |
 | Bingo | `bingo_card` (one `square` for its detail), `bingo_log`, `bingo_cross_off`, `bingo_streak_day` |
 | Shopping | `get_shopping_list`, `add_shopping_item` (no `week` → the current plan's list), `update_shopping_item`, `remove_shopping_item` |
 

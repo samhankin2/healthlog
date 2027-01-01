@@ -367,6 +367,30 @@ async function run() {
   t = await tool(T, 'laneway_add_idea', { source: 'nowhere', title: 'x' })
   ok('laneway_add_idea: bad source is an error', t.isError)
 
+  /* Laneway's box: the picture reaches Claude as a picture */
+  const shot = Buffer.alloc(104_000, 9)
+  shot.set([0xff, 0xd8, 0xff, 0xe0])
+  const put = await fetch(`${BASE}/api/laneway/box`, { method: 'POST', headers: { 'content-type': 'image/jpeg', authorization: `Bearer ${T}` }, body: shot })
+  eq('box: the largest screenshot allowed goes in', put.status, 201)
+  r = await rpc(T, 'tools/call', { name: 'laneway_box_next', arguments: {} })
+  const parts = r.json?.result?.content ?? []
+  eq('laneway_box_next: words, then a picture', parts.map((p) => p.type), ['text', 'image'])
+  ok('laneway_box_next: the very picture, and no copy of it in the words', parts[1]?.mimeType === 'image/jpeg' && Buffer.from(parts[1]?.data ?? '', 'base64').equals(shot) && parts[0].text.length < 1000)
+  ok('laneway_box_next: fits what Claude takes (150,000 characters)', JSON.stringify(r.json.result).length < 150_000, String(JSON.stringify(r.json.result).length))
+  const boxId = JSON.parse(parts[0]?.text ?? '{}').item?.id
+  t = await tool(T, 'laneway_add_idea', { source: 'claude', title: 'Gorge walk', cat: 'activity', tags: ['Hiking'], days: [5, 6], price: 'Free', boxId })
+  ok('laneway_add_idea: from the box, with tags, days and price', t.data?.idea?.boxId === boxId && t.data?.idea?.price === 'Free' && t.data?.idea?.days?.length === 2, t.text.slice(0, 300))
+  t = await tool(T, 'laneway_box_next')
+  ok('laneway_box_next: nothing left', t.data?.item === null && t.data?.waiting === 0, t.text.slice(0, 300))
+  t = await tool(T, 'laneway_box_reply', { id: boxId, message: 'Already on the list', done: true })
+  ok('laneway_box_reply', t.data?.item?.reply === 'Already on the list' && t.data?.item?.status === 'done', t.text.slice(0, 300))
+  t = await tool(T, 'laneway_add_film', { title: 'Past Lives', year: 2023 })
+  ok('laneway_add_film', t.data?.created === true, t.text.slice(0, 300))
+  t = await tool(T, 'laneway_add_idea', { source: 'claude', title: 'x', cat: 'shops' })
+  ok('laneway_add_idea: an unknown type says which there are', t.isError && /food, bar, activity, event/.test(t.text), t.text)
+  t = await tool(T, 'laneway_overview')
+  ok('laneway_overview: types, films and what is waiting', t.data?.types?.includes('bar') && t.data?.films?.[0]?.title === 'Past Lives' && t.data?.boxWaiting === 0, t.text.slice(0, 300))
+
   t = await tool(T, 'add_shopping_item', { name: 'Coconut milk', qty: '2 tins' })
   const itemId = t.data?.item?.id
   ok('add_shopping_item: current plan', Boolean(itemId), t.text.slice(0, 300))

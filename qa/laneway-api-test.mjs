@@ -14,7 +14,12 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { migrate, withTx } from '../server/db.js'
+import { createPlan, placesList, plansList, updatePlan } from '../server/lib/laneway/store.js'
+import { fetchable, guessCat, isPublicAddress, readPage, unfurl } from '../server/lib/laneway/links.js'
+import { weekPayload } from '../server/lib/planner/week.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -242,6 +247,59 @@ async function run() {
   ok('settings: link on marks upcoming dinners out', r.json.marked >= 1, JSON.stringify(r.json))
   eq('meal: marked after the link came on', (await dinner(sam, d4))?.kind, 'out')
 
+  /* ---------- changed in the meal plan: Laneway owns the dinner out, so both always agree ---------- */
+  const planNow = async (id) => (await state(sam)).plans.find((p) => p.id === id)
+  const sync = (mealSync) => api('PUT', '/api/laneway/settings', { token: sam, body: { mealSync } })
+  const move = (from, to) => api('POST', '/api/planner/slots/move', { token: chloe, body: { from, to } })
+  const addDinner = async (date, title, extra = {}) =>
+    (await api('POST', '/api/laneway/plans', { token: sam, body: { date, time: '19:00', title, dinnerOut: true, ...extra } })).json.plan
+  const w = (n) => isoDay(30 + n) // a clear stretch of calendar
+
+  const pho = await addDinner(w(0), 'Pho')
+  eq('owner: a new dinner out is in the meal plan', pho.inMealPlan, true)
+  await api('PUT', `/api/laneway/plans/${pho.id}`, { token: sam, body: { title: 'Pho for two' } })
+  eq('owner: renamed in Laneway, renamed in the meal plan', (await dinner(chloe, w(0)))?.raw, 'Out: Pho for two')
+  await api('PUT', `/api/planner/slots/${w(0)}`, { token: chloe, body: { kind: 'out', note: '7 pm' } })
+  eq('owner: tapping Out again keeps where', [(await dinner(chloe, w(0)))?.raw, (await planNow(pho.id)).inMealPlan], ['Out: Pho for two', true])
+
+  await api('PUT', `/api/planner/slots/${w(0)}/text`, { token: chloe, body: { text: 'Kangaroo chilli' } })
+  eq('replaced in the meal plan: Laneway stops saying it is there', (await planNow(pho.id)).inMealPlan, false)
+  await api('DELETE', `/api/planner/slots/${w(0)}`, { token: chloe })
+  eq('cleared in the meal plan: the night is empty', await dinner(chloe, w(0)), null)
+  eq('cleared: still a dinner out on our calendar, not in the meal plan', [(await planNow(pho.id)).dinnerOut, (await planNow(pho.id)).inMealPlan], [true, false])
+  await api('PUT', `/api/laneway/plans/${pho.id}`, { token: sam, body: { note: 'Booked nothing yet' } })
+  eq('cleared: a new note does not bring it back', await dinner(chloe, w(0)), null)
+  await sync(false)
+  r = await sync(true)
+  eq('cleared: link off and on puts it back', [(await dinner(chloe, w(0)))?.raw, (await planNow(pho.id)).inMealPlan], ['Out: Pho for two', true])
+  await api('PUT', `/api/planner/slots/${w(0)}/text`, { token: chloe, body: { text: '' } })
+  eq('cleared by emptying the line: the night is empty', await dinner(chloe, w(0)), null)
+  r = await api('PUT', `/api/laneway/plans/${pho.id}`, { token: sam, body: { dinnerOut: true } })
+  eq('cleared: saving it as a dinner out puts it back', [r.json.meal.status, r.json.plan.inMealPlan], ['set', true])
+
+  r = await move(w(0), w(1))
+  eq('moved in the meal plan: our calendar moves too', [r.json.moved, (await planNow(pho.id)).date], [1, w(1)])
+  eq('moved: one night out, on the new date', [await dinner(chloe, w(0)), (await dinner(chloe, w(1)))?.raw], [null, 'Out: Pho for two'])
+  await api('PUT', `/api/planner/slots/${w(2)}/text`, { token: chloe, body: { text: 'Fish poke bowls' } })
+  r = await move(w(2), w(1))
+  eq('swapped with a meal', [r.json.swapped, (await dinner(chloe, w(1)))?.raw, (await dinner(chloe, w(2)))?.raw], [true, 'Fish poke bowls', 'Out: Pho for two'])
+  r = await api('POST', '/api/planner/week/copy', { token: chloe, body: { from: w(0), to: w(7) } })
+  eq('copied week: the meal is copied, the dinner out is not', [(await dinner(chloe, w(8)))?.raw, await dinner(chloe, w(9))], ['Fish poke bowls', null])
+  await api('DELETE', `/api/laneway/plans/${pho.id}`, { token: sam })
+  eq('moved then deleted in Laneway: no stray night out', (await api('GET', `/api/planner/week?start=${w(0)}&days=7`, { token: sam })).json.week.entries.map((e) => e.raw), ['Fish poke bowls'])
+
+  const booked = await addDinner(w(3), 'Booked table', { label: 'Booking' })
+  r = await move(w(3), w(4))
+  eq('a booking cannot be dragged to another date', [r.status, (await planNow(booked.id)).date], [409, w(3)])
+  r = await move(w(1), w(3))
+  eq('nor by dragging a meal onto it: nothing moves', [r.status, (await dinner(chloe, w(1)))?.raw, (await dinner(chloe, w(3)))?.raw], [409, 'Fish poke bowls', 'Out: Booked table'])
+  const fair = (await api('POST', '/api/laneway/places', { token: sam, body: { name: 'Night fair', cat: 'event', eventDate: w(5), eventTime: '18:00' } })).json.place
+  await addDinner(w(5), undefined, { placeId: fair.id })
+  eq('nor an event on its own day', [(await move(w(5), w(6))).status, (await dinner(chloe, w(5)))?.raw], [409, 'Out: Night fair'])
+  await sync(false)
+  eq('link off: the meal plan shows none of our calendar', [await dinner(chloe, w(3)), (await planNow(booked.id)).inMealPlan], [null, false])
+  await sync(true)
+
   r = await api('POST', '/api/laneway/plans', { token: sam, body: { date: 'tomorrow', title: 'x' } })
   eq('plan: bad date refused', r.status, 400)
   r = await api('POST', '/api/laneway/plans', { token: sam, body: { date: d4, time: '7pm', title: 'x' } })
@@ -265,6 +323,12 @@ async function run() {
   ok('idea: the note says where it came from', /eatdrinkmelb/.test(r.json.place?.note ?? ''), r.json.place?.note)
   r = await api('POST', `/api/laneway/ideas/${hoppers.id}/accept`, { token: sam, body: {} })
   eq('idea: saving twice is refused', r.status, 409)
+
+  // Two phones at once. The address needs a lookup, which is when the second used to slip in.
+  const twice = (await api('POST', '/api/laneway/ideas', { token: sam, body: { source: 'claude', title: 'Two phones cafe', cat: 'food' } })).json.idea
+  const both = await Promise.all([sam, chloe].map((token) => api('POST', `/api/laneway/ideas/${twice.id}/accept`, { token, body: {} })))
+  eq('idea: two phones at once, one is refused', both.map((x) => x.status).sort(), [200, 409])
+  eq('idea: and there is one place', (await state(sam)).places.filter((p) => p.name === 'Two phones cafe').length, 1)
 
   r = await api('POST', '/api/laneway/ideas', {
     token: sam,
@@ -322,6 +386,78 @@ async function run() {
   r = await api('POST', '/api/laneway/unfurl', { token: sam, body: {} })
   eq('unfurl: needs a link or text', r.status, 400)
 
+  /* ---------- types of our own, tags, days, price ---------- */
+  const post = (route, body, token = sam) => api('POST', `/api/laneway/${route}`, { token, body })
+  r = await post('types', { name: 'shops' })
+  eq('types: added', [r.status, r.json.type], [201, { key: 'my-shops', name: 'Shops' }])
+  eq('types: Chloe has it too', (await state(chloe)).types, [{ key: 'my-shops', name: 'Shops' }])
+  eq('types: not twice, nor one of the built-in ones', [(await post('types', { name: 'SHOPS' })).status, (await post('types', { name: 'bars' })).status, (await post('types', { name: ' ' })).status], [409, 409, 400])
+  const shop = (await post('places', { name: 'Record store', cat: 'Shops', tags: ['vinyl', ' Vinyl ', '#Gifts'], days: [6, 5, 5], price: 'From $10' })).json.place
+  eq('place: our type by name, tags tidied, days in order, price', [shop?.cat, shop?.tags, shop?.days, shop?.price], ['my-shops', ['Vinyl', 'Gifts'], [5, 6], 'From $10'])
+  r = await post('places', { name: 'Gorge walk', cat: 'activity', tags: ['HIKING', 'vinyl'], days: [0, 1, 2, 3, 4, 5, 6] }, chloe)
+  eq('place: a tag in use keeps its spelling; every day is any day', [r.json.place?.tags, r.json.place?.days], [['HIKING', 'Vinyl'], []])
+  eq('place: bad tags and days', [(await post('places', { name: 'X', tags: 'hiking' })).status, (await post('places', { name: 'X', days: [7] })).status, (await post('places', { name: 'X', tags: 'abcdefghi'.split('') })).status], [400, 400, 400])
+  r = await api('PUT', `/api/laneway/places/${shop.id}`, { token: chloe, body: { name: 'Record shop' } })
+  eq('place: changing one thing leaves the rest', [r.json.place?.tags, r.json.place?.days, r.json.place?.price], [['Vinyl', 'Gifts'], [5, 6], 'From $10'])
+  r = await api('DELETE', '/api/laneway/types/my-shops', { token: sam })
+  ok('types: one in use stays', r.status === 409 && /1 thing is still in Shops/.test(r.json.error), r.json.error)
+  r = await api('PUT', '/api/laneway/types/my-shops', { token: chloe, body: { name: 'Record shops' } })
+  eq('types: renamed, its places with it', [r.json.types, (await state(sam)).places.find((p) => p.id === shop.id).cat], [[{ key: 'my-shops', name: 'Record shops' }], 'my-shops'])
+  await api('PUT', `/api/laneway/places/${shop.id}`, { token: sam, body: { cat: 'activity', tags: [], days: [], price: null } })
+  eq('types: removed once empty', (await api('DELETE', '/api/laneway/types/my-shops', { token: sam })).json.types, [])
+  eq('types: a built-in one is not ours to remove', (await api('DELETE', '/api/laneway/types/food', { token: sam })).status, 404)
+  const bar = (await post('places', { name: 'Wine room', cat: 'bar' })).json.place
+  eq('plan: a bar in the evening is not dinner', (await post('plans', { date: w(6), time: '20:00', placeId: bar.id })).json.plan?.dinnerOut, false)
+  const hike = (await post('ideas', { source: 'claude', title: 'Falls walk', cat: 'activity', tags: ['hiking'], days: [5, 6], price: 'Free' })).json.idea
+  r = await post(`ideas/${hike.id}/accept`, {})
+  eq('idea: its tags, days and price go with it', [r.json.place?.tags, r.json.place?.days, r.json.place?.price], [['HIKING'], [5, 6], 'Free'])
+
+  /* ---------- films ---------- */
+  r = await post('films', { title: 'Past Lives', where: 'Netflix' })
+  const film = r.json.film
+  eq('films: added, Sam keen', [r.status, r.json.created, film?.where, film?.keen.length, film?.watched], [201, true, 'Netflix', 1, false])
+  r = await post('films', { title: 'past lives', year: 2023 }, chloe)
+  eq('films: Chloe adding it too makes both keen and fills in the year', [r.status, r.json.created, r.json.film?.id === film.id, r.json.film?.keen.length, r.json.film?.year, r.json.film?.where], [200, false, true, 2, 2023, 'Netflix'])
+  eq('films: another year is another film', (await post('films', { title: 'Past Lives', year: 1999 })).json.created, true)
+  eq('films: bad ones', [(await post('films', { title: '' })).status, (await post('films', { title: 'X', year: 'soon' })).status], [400, 400])
+  r = await api('PUT', `/api/laneway/films/${film.id}`, { token: chloe, body: { rating: 5 } })
+  eq('films: rated is watched', [r.json.film?.watched, r.json.film?.rating], [true, 5])
+  r = await api('PUT', `/api/laneway/films/${film.id}`, { token: sam, body: { watched: false } })
+  eq('films: and back', [r.json.film?.watched, r.json.film?.rating], [false, null])
+  eq('films: removed', [(await api('DELETE', `/api/laneway/films/${film.id}`, { token: sam })).json.removed, (await state(chloe)).films.length], [true, 1])
+
+  /* ---------- the box for Claude ---------- */
+  const jpeg = (size) => { const b = Buffer.alloc(size, 7); b.set([0xff, 0xd8, 0xff, 0xe0]); return b }
+  const upload = async (bytes, token = sam, type = 'image/jpeg') => {
+    const res = await fetch(`${BASE}/api/laneway/box`, { method: 'POST', headers: { 'content-type': type, authorization: `Bearer ${token}` }, body: bytes })
+    return { status: res.status, json: await res.json() }
+  }
+  eq('box: empty', (await api('GET', '/api/laneway/box/next', { token: sam })).json, { ok: true, item: null, waiting: 0 })
+  r = await upload(jpeg(5000))
+  const shotId = r.json.item?.id
+  eq('box: a screenshot waits', [r.status, r.json.item?.picture, r.json.item?.status], [201, true, 'new'])
+  eq('box: not a JPEG, too big for Claude, far too big', [(await upload(Buffer.from('hello'))).status, (await upload(jpeg(110_000))).status, (await upload(jpeg(4_000_000))).status], [400, 413, 413])
+  r = await post('box', { url: 'https://example.com/thing', note: 'is this on weekends?' }, chloe)
+  const linkId = r.json.item?.id
+  eq('box: a link waits too', [r.status, r.json.item?.picture, r.json.item?.url, r.json.item?.note], [201, false, 'https://example.com/thing', 'is this on weekends?'])
+  eq('box: the same link is one errand', (await post('box', { url: 'https://example.com/thing' })).json.item?.id, linkId)
+  eq('box: only web links', (await post('box', { url: 'javascript:alert(1)' })).status, 400)
+  r = await api('GET', '/api/laneway/box/next', { token: chloe })
+  eq('box: next is the oldest, with its picture', [r.json.item?.id, r.json.waiting, r.json.image?.mimeType, Buffer.from(r.json.image?.data ?? '', 'base64').equals(jpeg(5000))], [shotId, 2, 'image/jpeg', true])
+  const pic = await fetch(`${BASE}/api/laneway/box/${shotId}/picture`, { headers: { authorization: `Bearer ${chloe}` } })
+  eq('box: Chloe can see the picture', [pic.status, pic.headers.get('content-type'), (await pic.arrayBuffer()).byteLength], [200, 'image/jpeg', 5000])
+  r = await api('PUT', `/api/laneway/box/${shotId}`, { token: sam, body: { status: 'stuck', reply: 'Which suburb?' } })
+  eq('box: one Claude can\'t tell is set aside', [r.json.item?.status, r.json.item?.reply, (await api('GET', '/api/laneway/box/next', { token: sam })).json.item?.id], ['stuck', 'Which suburb?', linkId])
+  r = await api('PUT', `/api/laneway/box/${shotId}`, { token: sam, body: { note: 'Fitzroy' } })
+  eq('box: our answer puts it back', [r.json.item?.status, r.json.item?.reply, r.json.item?.note], ['new', null, 'Fitzroy'])
+  eq('box: an idea naming nothing in the box adds nothing', [(await post('ideas', { source: 'claude', title: 'Ghost', boxId: 'nope' })).status, (await state(sam)).ideas.some((i) => i.title === 'Ghost')], [404, false])
+  const found = (await post('ideas', { source: 'claude', title: 'Tiny bar', cat: 'bar', boxId: shotId })).json.idea
+  await post('films', { title: 'Dune', boxId: shotId })
+  eq('box: what was found settles it', [found?.boxId, (({ status, found: f }) => [status, f])((await state(sam)).box.find((b) => b.id === shotId))], [shotId, ['done', ['Tiny bar', 'Dune']]])
+  const photos = () => fs.readdirSync(path.join(dataDir, 'photos'))
+  eq('box: the picture is kept with the meal photos', photos(), [`box-${shotId}.jpg`])
+  eq('box: removed, picture too', [(await api('DELETE', `/api/laneway/box/${shotId}`, { token: chloe })).status, photos(), (await state(sam)).box.length], [200, [], 1])
+
   /* ---------- removing ---------- */
   r = await api('DELETE', `/api/laneway/places/${nowhere.id}`, { token: chloe })
   eq('place: removed', r.json.removed, true)
@@ -331,7 +467,124 @@ async function run() {
   eq('sit: removed', r.json.removed, true)
 }
 
+/** Straight on a database: a failure halfway, and a database from before Laneway owned its dinners out. */
+function runOnDatabase() {
+  const fresh = () => {
+    const db = new DatabaseSync(':memory:')
+    migrate(db)
+    db.exec("INSERT INTO households (id) VALUES ('h'); INSERT INTO users (id, email, password_hash) VALUES ('u', 'u@example.com', 'x')")
+    return db
+  }
+  const user = { id: 'u' }
+  const count = (db, sql) => db.prepare(`SELECT COUNT(*) AS n FROM ${sql}`).get().n
+  const throws = (fn) => {
+    try {
+      fn()
+      return false
+    } catch {
+      return true
+    }
+  }
+
+  let db = fresh()
+  const note = (body) => db.prepare("INSERT INTO lw_accounts (household_id, handle) VALUES ('h', ?)").run(body)
+  withTx(db, () => {
+    note('outer')
+    throws(() => withTx(db, () => { note('inner'); throw new Error('no') }))
+    withTx(db, () => note('inner2'))
+  })
+  eq('withTx: nests, and an inner failure undoes only the inner part', db.prepare('SELECT handle FROM lw_accounts ORDER BY handle').all().map((x) => x.handle), ['inner2', 'outer'])
+  throws(() => withTx(db, () => { withTx(db, () => note('kept?')); throw new Error('no') }))
+  eq('withTx: an outer failure undoes the inner part too', count(db, 'lw_accounts'), 2)
+
+  // The meal plan refuses the change: the plan must not be left behind without its night.
+  db.exec("INSERT INTO plan_entries (id, household_id, date, raw) VALUES ('meal', 'h', '2027-03-01', 'Curry'); CREATE TRIGGER stuck BEFORE DELETE ON plan_entries BEGIN SELECT RAISE(ABORT, 'stuck'); END")
+  const dinnerOn = (date) => ({ date, title: 'Out', dinnerOut: true, replaceMeal: true })
+  ok('createPlan: fails as a whole', throws(() => createPlan(db, 'h', user, dinnerOn('2027-03-01'))) && count(db, 'lw_plans') === 0)
+  const { plan } = createPlan(db, 'h', user, dinnerOn('2027-03-02'))
+  ok('updatePlan: fails as a whole', throws(() => updatePlan(db, 'h', plan.id, { date: '2027-03-01', title: 'Moved', replaceMeal: true })))
+  eq('updatePlan: the plan is as it was', plansList(db, 'h').map((p) => [p.date, p.title]), [['2027-03-02', 'Out']])
+
+  // An older database: copies in plan_entries, pointed at by meal_entry_id.
+  db = fresh()
+  db.exec(`
+    ALTER TABLE lw_plans DROP COLUMN meal_cleared;
+    ALTER TABLE lw_plans ADD COLUMN meal_entry_id TEXT;
+    INSERT INTO lw_plans (id, household_id, date, title, dinner_out, meal_entry_id) VALUES
+      ('linked', 'h', '2027-02-01', 'Linked', 1, 'e1'), ('replaced', 'h', '2027-02-02', 'Replaced', 1, 'e2'),
+      ('cleared', 'h', '2027-02-03', 'Cleared', 1, 'gone'), ('moved', 'h', '2027-02-04', 'Moved', 1, 'e4');
+    INSERT INTO plan_entries (id, household_id, date, kind, raw, note) VALUES
+      ('e1', 'h', '2027-02-01', 'out', 'Out: Linked', 'From Laneway'), ('e2', 'h', '2027-02-02', 'dish', 'Curry', NULL),
+      ('e4', 'h', '2027-02-05', 'out', 'Out: Moved', 'From Laneway'), ('own', 'h', '2027-02-06', 'out', 'Out: the pub', NULL);
+  `)
+  const nights = () => weekPayload(db, 'h', '2027-02-01').entries.map((e) => [e.date.slice(8), e.raw])
+  migrate(db)
+  const want = [['01', 'Out: Linked'], ['02', 'Curry'], ['05', 'Out: Moved'], ['06', 'Out: the pub']]
+  eq('migration: the meal plan looks the same', nights(), want)
+  eq('migration: the linked copy is gone, nothing else', db.prepare('SELECT id FROM plan_entries ORDER BY id').all().map((x) => x.id), ['e2', 'e4', 'own'])
+  eq('migration: only the linked one counts as in the meal plan', plansList(db, 'h').filter((p) => p.inMealPlan).map((p) => p.id), ['linked'])
+  migrate(db)
+  eq('migration: running it again changes nothing', nights(), want)
+
+  // From before bar was a type: a food place could be ticked "somewhere for a drink".
+  db = fresh()
+  for (const table of ['lw_places', 'lw_ideas']) for (const col of ['tags', 'days', 'price']) db.exec(`ALTER TABLE ${table} DROP COLUMN ${col}`)
+  db.exec(`
+    ALTER TABLE lw_ideas DROP COLUMN box_id;
+    INSERT INTO lw_places (id, household_id, name, cat, drinks) VALUES ('pub', 'h', 'Pub', 'food', 1), ('cafe', 'h', 'Cafe', 'food', 0), ('walk', 'h', 'Walk', 'activity', 1);
+    INSERT INTO lw_ideas (id, household_id, source, title, cat, drinks) VALUES ('i', 'h', 'claude', 'Rooftop', 'food', 1);
+  `)
+  migrate(db)
+  const cats = () => Object.fromEntries(placesList(db, 'h').map((p) => [p.id, p.cat]))
+  eq('migration: a place for a drink becomes a bar, nothing else moves', [cats().pub, cats().cafe, cats().walk, db.prepare('SELECT cat FROM lw_ideas').get().cat], ['bar', 'food', 'activity', 'bar'])
+  db.exec("UPDATE lw_places SET cat = 'food' WHERE id = 'pub'")
+  migrate(db)
+  eq('migration: and only once, so changing one back sticks', cats().pub, 'food')
+}
+
+/* ---------- reading links: no server, no network ---------- */
+async function readLinks() {
+  const TODAY = '2027-01-01'
+  for (const a of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', '::ffff:10.0.0.1', '::ffff:8.8.8.8', 'fe80::1', 'fd00::1', '64:ff9b::a00:1', '2002:a00:1::', '2001:db8::1', 'nonsense']) {
+    ok(`links: ${a} is not public`, !isPublicAddress(a))
+  }
+  ok('links: ordinary addresses are', isPublicAddress('203.0.114.5') && isPublicAddress('8.8.8.8') && isPublicAddress('2606:4700::1111'))
+  const may = (u) => fetchable(new URL(u))
+  eq('links: numbers, odd ports, logins and bare names are refused', ['http://127.0.0.1/', 'http://2130706433/', 'http://0x7f.1/', 'http://[::1]/', 'https://example.com:8443/', 'https://me:pw@example.com/', 'http://localhost/', 'ftp://example.com/'].filter(may), [])
+  ok('links: a web page is fine', may('https://example.com/x') && may('http://example.com:80/'))
+
+  const page = (ld, head = '', body = '') => `<html><head><title>T</title>${head}${ld ? `<script type="application/ld+json">${typeof ld === 'string' ? ld : JSON.stringify(ld)}</script>` : ''}</head><body>${body}</body></html>`
+  const read = (url, html, text) => unfurl(url, text, { today: TODAY, load: async () => ({ url, html, status: 200 }) })
+
+  let d = await read('https://tix.example.com/jazz', page({ '@context': 'https://schema.org', '@graph': [{ '@type': 'Organization', name: 'Tix' }, {
+    '@type': 'MusicEvent', name: 'Jazz &amp; Wine', description: 'A night of <b>jazz</b>.', startDate: '2027-02-06T08:30:00Z', endDate: '2027-02-06T11:00:00Z',
+    location: { '@type': 'Place', name: 'The Jazzlab', address: { streetAddress: '27 Leslie St', addressLocality: 'Brunswick' }, geo: { latitude: '-37.7689', longitude: '144.9634' } },
+    offers: [{ price: '39.00', priceCurrency: 'AUD' }, { '@type': 'AggregateOffer', lowPrice: 25, highPrice: 65.5, priceCurrency: 'AUD' }] }] }))
+  eq('links: an event gives its name, type, price range, place and Melbourne time', [d.name, d.cat, d.price, d.address, d.area, d.lat, d.eventDate, d.eventTime, d.more, d.caption, d.read],
+    ['Jazz & Wine', 'event', '$25 to $65.50', '27 Leslie St, Brunswick', 'Brunswick', -37.7689, '2027-02-06', '19:30', ['At The Jazzlab'], 'A night of jazz .', 'page'])
+  d = await read('https://gallery.example.com/show', page({ '@type': 'ExhibitionEvent', name: 'Big show', startDate: '2026-11-01', endDate: '2027-04-12', isAccessibleForFree: true }))
+  eq('links: one already running has no set date, and says when it ends', [d.price, d.eventDate, d.more], ['Free', null, ['On until 12 Apr 2027']])
+  d = await read('https://eat.example.com/restaurants/nonna', page({ '@type': ['Restaurant', 'LocalBusiness'], name: 'Nonna', priceRange: '$$', servesCuisine: 'Italian, Pizza', openingHours: ['We-Sa 17:00-22:00', 'Su 12:00-15:00'], address: '1 High St, Northcote' }))
+  eq('links: a restaurant gives price range, cuisine as tags and the days it opens', [d.cat, d.price, d.tags, d.days, d.address, d.more], ['food', '$$', ['Italian', 'Pizza'], [2, 3, 4, 5, 6], '1 High St, Northcote', ['Open We-Sa 17:00-22:00, Su 12:00-15:00']])
+  d = await read('https://pub.example.com/', page({ '@type': 'BarOrPub', name: 'The Pub', openingHoursSpecification: [{ dayOfWeek: ['https://schema.org/Friday', 'Saturday'], opens: '16:00:00', closes: '01:00:00' }, { dayOfWeek: 'Monday', opens: '00:00', closes: '00:00' }] }))
+  eq('links: a bar is a bar, and a closed day is not an open one', [d.cat, d.days, d.more], ['bar', [4, 5], ['Open Fri, Sat 16:00 to 01:00']])
+  d = await read('https://letterboxd.com/film/past-lives/', page('/* <![CDATA[ */ {"@type":"Movie","name":"Past Lives","releasedEvent":[{"startDate":"2023"}]} /* ]]> */', '<meta property="og:title" content="Past Lives (2023)">'))
+  eq('links: a film is a film', d.film, { title: 'Past Lives', year: 2023 })
+  d = await read('https://shop.example.com/class', page(null, '<meta property="og:title" content="Pottery class | Clay Shop"><meta property="product:price:amount" content="95"><meta property="product:price:currency" content="AUD"><meta property="og:description" content="Make a bowl, don\'t &quot;worry&quot;.">'))
+  eq('links: preview tags alone give a name, price and note', [d.name, d.price, d.caption], ['Pottery class', '$95', 'Make a bowl, don\'t "worry".'])
+  eq('links: a price only in the words', (await read('https://a.example.com/', page(null, '', '<script>var x = "tickets $99"</script><p>Tickets from <b>$25</b> at the door</p>'))).price, 'From $25')
+  const priceIn = async (words) => (await read('https://a.example.com/', page(null, '', `<p>${words}</p>`))).price
+  eq('links: words that are no price, or not clearly the price', [await priceIn('Win $1000 today'), await priceIn('Adults from $56, children $28'), await priceIn('Free entry for kids')], [null, null, null])
+  eq('links: a page listing many events is none of them', readPage(page([{ '@type': 'Event', name: 'A', startDate: '2027-02-01' }, { '@type': 'Event', name: 'B', startDate: '2027-02-02' }]), TODAY).eventDate, undefined)
+  eq('links: broken data does no harm', (await read('https://a.example.com/', page('{"@type": "Event", ', '<meta property="og:title" content="Fine">'))).name, 'Fine')
+  d = await unfurl('https://a.example.com/x', 'Hot pot place', { today: TODAY, load: async () => { throw new Error('no') } })
+  eq('links: a site that says no still leaves the link and our words', [d.read, d.url, d.name], ['blocked', 'https://a.example.com/x', 'Hot pot place'])
+  eq('links: guessing', ['Wine bar in Fitzroy', 'Espresso bar', 'Noodle bar', 'Jazz festival', 'Gorge walk'].map(guessCat), ['bar', 'food', 'food', 'event', 'activity'])
+}
+
 try {
+  runOnDatabase()
+  await readLinks()
   await run()
 } catch (err) {
   fail++

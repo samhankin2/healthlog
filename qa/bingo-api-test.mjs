@@ -198,6 +198,58 @@ try {
   eq('the same cuisine counts once', sq('cuisines').count, 2)
   await call('PUT', `/entries/${soi.id}`, { title: 'Soi 38, Melbourne' })
   eq('changing the name keeps the cuisine', S.entries.find((e) => e.id === soi.id).cuisine, 'Thai')
+
+  /* ---------- the five are places on the Laneway list ---------- */
+  for (const [me, other] of [[a, 'b@example.com'], [b, 'a@example.com']]) await http_('PUT', '/api/partner', me.token, { email: other })
+  const lane = (method, route, body, token = b.token) => http_(method, `/api/laneway${route}`, token, body)
+  const places = async () => (await lane('GET', '/state')).json.places
+  const placeOf = async (name) => (await places()).find((p) => p.name === name)
+  const entryOf = (title) => S.entries.find((e) => e.title === title)
+  eq('laneway: the partner sees the five, as Bingo’s', (await places()).filter((p) => p.bingo.length).map((p) => p.name).sort(), ['Bar Liberty', 'Ember & Rye', 'Saba’s', 'Soi 38, Melbourne', 'Tipo 00'])
+  const emberPlace = await placeOf('Ember & Rye')
+  eq('laneway: with where it is, and who picked it', [emberPlace.area, emberPlace.address, emberPlace.lat, emberPlace.bingo, emberPlace.keen], ['Kew', '1 Nowhere Lane', -37.81, [{ userId: a.id, day: '2027-01-05' }], [a.id]])
+  eq('laneway: crossed off on the card is tried, the rest are not', [emberPlace.tried, (await placeOf('Tipo 00')).tried], [true, false])
+  ok('laneway: one taken off the five stays on the list, as any other', (await placeOf('Embla'))?.bingo.length === 0)
+  eq('stored once: the card’s own row has no address', Object.keys(JSON.parse(db.prepare('SELECT data FROM bg_entries WHERE id = ?').get(ember.id).data)).filter((k) => ['area', 'address', 'lat', 'lng'].includes(k)), [])
+
+  await lane('PUT', `/places/${emberPlace.id}`, { name: 'Ember and Rye', address: '12 High Street' , lat: -37.8, lng: 145.03 })
+  await call('GET', '/state')
+  eq('edited in Laneway: the card follows', [entryOf('Ember and Rye')?.address, entryOf('Ember and Rye')?.lat, entryOf('Ember and Rye')?.about], ['12 High Street', -37.8, 'Burmese over wood fire.'])
+  await call('PUT', `/entries/${ember.id}`, { title: 'Ember & Rye', area: 'Kew East' })
+  eq('edited on the card: Laneway follows', [(await placeOf('Ember & Rye'))?.area, (await placeOf('Ember & Rye'))?.id], ['Kew East', emberPlace.id])
+
+  const no = await lane('PUT', `/places/${emberPlace.id}`, { tried: false })
+  ok('laneway: cannot say untried while the card says been', no.status === 409 && /crossed off on A's Bingo card/.test(no.json.error), JSON.stringify(no.json))
+  await call('PUT', `/entries/${ember.id}`, { been: false })
+  eq('uncrossed on the card: to try again in Laneway', (await placeOf('Ember & Rye')).tried, false)
+  await call('PUT', `/entries/${ember.id}`, { been: true })
+  const gone = await lane('DELETE', `/places/${emberPlace.id}`)
+  ok('laneway: one of the five cannot be taken off the list', gone.status === 409 && /one of the five on A's Bingo card/.test(gone.json.error), JSON.stringify(gone.json))
+  await lane('PUT', `/places/${(await placeOf('Tipo 00')).id}`, { tried: true })
+  await call('GET', '/state')
+  eq('tried in Laneway does not cross it off the card', entryOf('Tipo 00').todo, true)
+
+  await lane('POST', '/places', { name: 'Gimlet', cat: 'food', area: 'CBD', address: '33 Russell St', note: 'Chloe found it' })
+  await call('DELETE', `/entries/${entryOf('Bar Liberty').id}`)
+  await call('POST', '/entries', { kind: 'restaurant', title: 'gimlet', area: 'Melbourne', been: false })
+  const gimlet = (await places()).filter((p) => /gimlet/i.test(p.name))
+  eq('choosing one already on the list uses that place', [gimlet.length, gimlet[0].note, gimlet[0].area, gimlet[0].keen.length, entryOf('Gimlet')?.address], [1, 'Chloe found it', 'CBD', 2, '33 Russell St'])
+
+  // Restaurants from before: everything in the entry itself. This is what the server does at its next start.
+  const { linkRestaurants } = await import(pathToFileURL(path.join(ROOT, 'server', 'lib', 'bingo', 'store.js')).href)
+  db.exec('PRAGMA foreign_keys = ON')
+  await lane('POST', '/places', { name: 'Old Place', cat: 'food', note: 'Already here' }, a.token)
+  const old = db.prepare("INSERT INTO bg_entries (id, user_id, kind, day, title, data, created_at) VALUES (?, ?, 'restaurant', '2027-01-01', ?, ?, '2026-12-01')")
+  old.run('old1', b.id, 'Old place', JSON.stringify({ n: 1, todo: true, area: 'Carlton', address: '9 Elgin St', lat: -37.79, lng: 144.97, about: 'Pasta' }))
+  old.run('old2', b.id, 'Older Place', JSON.stringify({ n: 2, todo: true, address: '5 High Street', hours: 'Late' }))
+  const before = (await places()).length
+  eq('older restaurants get their places at the next start', await linkRestaurants(db), 2)
+  const cardB = (await call('GET', '/state', undefined, b.token)).state.entries.filter((e) => e.kind === 'restaurant').sort((x, y) => x.n - y.n)
+  eq('their card reads the same', cardB.map((e) => [e.title, e.area, e.address, e.lat, e.about, e.hours]), [['Old Place', 'Carlton', '9 Elgin St', -37.79, 'Pasta', null], ['Older Place', null, '5 High Street', -37.8, null, 'Late']])
+  eq('one matched by name, one new', [(await places()).length - before, (await placeOf('Old Place')).note, (await placeOf('Older Place')).keen], [1, 'Already here', [b.id]])
+  eq('and only once', await linkRestaurants(db), 0)
+  for (const id of ['old1', 'old2']) await call('DELETE', `/entries/${id}`, undefined, b.token)
+
   for (let i = 3; i <= 10; i++) await call('POST', '/entries', { kind: 'cuisine', title: `Cuisine ${i}` })
   eq('the tenth crosses it off', [sq('cuisines').count, sq('cuisines').doneHow], [10, 'goal'])
 
