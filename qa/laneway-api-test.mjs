@@ -349,6 +349,106 @@ async function run() {
   r = await api('POST', `/api/laneway/ideas/${offer.id}/accept`, { token: sam })
   eq('gmail: an ignored idea cannot be saved', r.status, 409)
 
+  /* ---------- ideas: listed, changed, ignored, deleted ---------- */
+  const post = (what, body, token = sam) => api('POST', `/api/laneway/${what}`, { token, body })
+  const ideasOf = async (status, token = sam) => (await api('GET', `/api/laneway/ideas${status ? `?status=${status}` : ''}`, { token })).json.ideas
+  const has = (list, id) => list.some((i) => i.id === id)
+  const kept = async () => (({ places, plans, films, sits }) => ({ places, plans, films, sits }))(await state(sam))
+  const sql = (q) => JSON.parse(cli('sql', q, '--json').stdout)
+  const addOne = async (title, more = {}, token = sam) => (await post('ideas', { source: 'claude', title, ...more }, token)).json.idea
+
+  s = await state(chloe)
+  eq('ignored: nowhere in the app but a count', [has(s.ideas, offer.id), s.ignoredIdeas], [false, 1])
+  eq('ideas: listed by status', [has(await ideasOf('ignored', chloe), offer.id), has(await ideasOf('saved'), booking.id), has(await ideasOf('new'), offer.id)], [true, true, false])
+  eq('ideas: new unless told otherwise', await ideasOf(), await ideasOf('new'))
+  eq('ideas: no such status', (await api('GET', '/api/laneway/ideas?status=old', { token: sam })).status, 400)
+
+  const clay = await addOne('Clay class', { caption: 'Two hours, all included', area: 'Collingwood', tags: ['Craft'], price: '$80', days: [5], externalKey: 'clay-1' })
+  const put = (id, body, token = sam) => api('PUT', `/api/laneway/ideas/${id}`, { token, body })
+  const { votes: _, ...was } = clay
+  r = await put(clay.id, { price: '$85' }, chloe)
+  const { votes: __, ...now } = r.json.idea
+  eq('idea: only what is passed changes', now, { ...was, price: '$85' })
+  eq('idea: and nothing passed changes nothing', (await put(clay.id, {})).json.idea, r.json.idea)
+  eq('idea: a field can be emptied, the title cannot', [(await put(clay.id, { caption: null, tags: [] })).json.idea.caption, (await put(clay.id, { title: '' })).status, (await put(clay.id, { cat: 'nope' })).status], [null, 400, 400])
+  eq('idea: a changed link is still the same find', [(await put(clay.id, { url: 'https://example.com/clay' })).json.idea.externalKey, (await post('ideas', { source: 'claude', title: 'Clay again', externalKey: 'clay-1' })).json.idea.id], ['clay-1', clay.id])
+  r = await put(clay.id, { url: 'https://www.google.com/maps/place/Clay/@-37.8001,144.9831,17z' })
+  eq('idea: a Maps link moves it', [r.json.idea.lat, r.json.idea.lng], [-37.8001, 144.9831])
+  eq('idea: a saved one is changed as a place', (await put(booking.id, { title: 'x' })).status, 409)
+  r = await api('POST', `/api/laneway/ideas/${booking.id}/ignore`, { token: chloe })
+  eq('idea: what one of us saved, the other cannot ignore', [r.status, has(await ideasOf('saved'), booking.id)], [409, true])
+
+  // Put back
+  await api('POST', `/api/laneway/ideas/${clay.id}/ignore`, { token: sam })
+  eq('ignored: out of the inbox at once', [has((await state(sam)).ideas, clay.id), has((await state(chloe)).ideas, clay.id)], [false, false])
+  r = await api('POST', `/api/laneway/ideas/${clay.id}/restore`, { token: chloe })
+  eq('ignored: put back, for both', [r.json.idea?.status, r.json.idea?.resolvedAt, has((await state(sam)).ideas, clay.id)], ['new', null, true])
+  eq('ignored: a saved one is not put back', (await api('POST', `/api/laneway/ideas/${booking.id}/restore`, { token: sam })).status, 409)
+  await post('types', { name: 'Workshops' })
+  const typed = await addOne('Typed idea', { cat: 'Workshops' })
+  await api('POST', `/api/laneway/ideas/${typed.id}/ignore`, { token: sam })
+  await api('DELETE', '/api/laneway/types/my-workshops', { token: sam })
+  eq('ignored: put back after its type went, it gets one that exists', (await api('POST', `/api/laneway/ideas/${typed.id}/restore`, { token: sam })).json.idea.cat, 'activity')
+  eq('idea: a new one can be deleted too', [(await api('DELETE', `/api/laneway/ideas/${typed.id}`, { token: sam })).json.removed, has(await ideasOf('new'), typed.id)], [1, false])
+
+  // Outsiders
+  const before = await kept()
+  const tries = await Promise.all([
+    put(clay.id, { title: 'Mine' }, outsider),
+    ...['ignore', 'restore', 'accept'].map((w) => api('POST', `/api/laneway/ideas/${clay.id}/${w}`, { token: outsider, body: {} })),
+    api('DELETE', `/api/laneway/ideas/${offer.id}`, { token: outsider }),
+  ])
+  eq('scope: an outsider cannot change, ignore, put back, save or delete our ideas', tries.map((x) => x.status), [404, 404, 404, 404, 404])
+  eq('scope: nor see them', [await ideasOf('new', outsider), await ideasOf('ignored', outsider), await ideasOf('saved', outsider)], [[], [], []])
+  eq('scope: their clear all clears nothing of ours', [(await api('DELETE', '/api/laneway/ideas?status=ignored', { token: outsider })).json.removed, has(await ideasOf('ignored'), offer.id)], [0, true])
+  const nobody = await Promise.all([['GET', 'ideas'], ['PUT', `ideas/${clay.id}`], ['DELETE', `ideas/${clay.id}`], ['DELETE', 'ideas?status=ignored'], ['POST', `ideas/${clay.id}/restore`]].map(([m, p]) => api(m, `/api/laneway/${p}`, {})))
+  eq('auth: all of it needs a login', nobody.map((x) => x.status), [401, 401, 401, 401, 401])
+
+  // One deleted: Chloe ignored the offer, Sam deletes it
+  await post('swipes', { type: 'idea', id: clay.id, keen: true }, chloe)
+  eq('delete: one, by the other of us', (await api('DELETE', `/api/laneway/ideas/${offer.id}`, { token: sam })).json, { ok: true, removed: 1 })
+  eq('delete: gone for both', [has(await ideasOf('ignored', chloe), offer.id), (await api('DELETE', `/api/laneway/ideas/${offer.id}`, { token: chloe })).status], [false, 404])
+  eq('delete: a delete without its id clears nothing', [(await api('DELETE', '/api/laneway/ideas', { token: sam })).status, (await api('DELETE', '/api/laneway/ideas/', { token: sam })).status, (await api('DELETE', '/api/laneway/ideas?status=new', { token: sam })).status, has(await ideasOf('new'), clay.id)], [400, 400, 400, true])
+
+  // The same find again
+  const again = { source: 'gmail', kind: 'offer', title: 'Trattoria on Lygon St', externalKey: 'msg-2' }
+  r = await post('ideas', again)
+  eq('duplicate: a deleted find stays away', [r.status, r.json], [200, { ok: true, idea: null, created: false, deleted: true }])
+  eq('duplicate: and nothing is kept of it but the key', sql("SELECT external_key FROM lw_idea_keys"), [{ external_key: 'msg-2' }])
+  r = await post('ideas', again, outsider)
+  eq('duplicate: another household can still find it', [r.status, r.json.created], [201, true])
+  eq('duplicate: again has to be yes or no', (await post('ideas', { ...again, again: 'yes' })).status, 400)
+  r = await post('ideas', { ...again, again: true }, chloe)
+  const back = r.json.idea
+  eq('duplicate: on purpose it comes back, once', [r.status, r.json.created, back?.status, (await post('ideas', { ...again, again: true })).json.created, (await ideasOf('new')).filter((i) => i.externalKey === 'msg-2').length], [201, true, 'new', false, 1])
+  await api('POST', `/api/laneway/ideas/${back.id}/ignore`, { token: sam })
+  r = await post('ideas', again)
+  eq('duplicate: an ignored find stays ignored', [r.json.created, r.json.idea?.status], [false, 'ignored'])
+  r = await post('ideas', { ...again, again: true })
+  eq('duplicate: unless asked for', [r.json.created, r.json.restored, r.json.idea?.id, r.json.idea?.status], [false, true, back.id, 'new'])
+  const pair = await Promise.all([1, 2].map(() => post('ideas', { source: 'claude', title: 'Found twice at once', area: 'Nowhere', externalKey: 'pair-1' })))
+  eq('duplicate: two at once make one', pair.map((x) => x.status).sort(), [200, 201])
+  const byUrl = await addOne('Only a link', { url: 'https://example.com/only-a-link' })
+  await api('DELETE', `/api/laneway/ideas/${byUrl.id}`, { token: sam })
+  eq('duplicate: the link is the key when there is no other', (await post('ideas', { source: 'claude', title: 'Only a link', url: 'https://example.com/only-a-link' })).json.deleted, true)
+  eq('duplicate: a place is always ours to add', (await post('places', { name: 'Only a link', link: 'https://example.com/only-a-link' })).status, 201)
+  await api('DELETE', `/api/laneway/places/${(await state(sam)).places.find((p) => p.name === 'Only a link').id}`, { token: sam })
+
+  // All the ignored ones, one of them from long ago, and a saved one beside them
+  await api('POST', `/api/laneway/ideas/${clay.id}/ignore`, { token: chloe })
+  const old = await addOne('Long ago', { externalKey: 'old-1' })
+  await api('POST', `/api/laneway/ideas/${old.id}/ignore`, { token: sam })
+  cli('sql', `UPDATE lw_ideas SET resolved_at = datetime('now', '-60 days') WHERE id = '${old.id}'`, '--write')
+  eq('ignored: still listed long after', (await ideasOf('ignored')).map((i) => i.id), [clay.id, old.id])
+  const others = [await ideasOf('new'), await ideasOf('saved')]
+  eq('clear all: every ignored one, and only those', [(await api('DELETE', '/api/laneway/ideas?status=ignored', { token: chloe })).json.removed, await ideasOf('ignored'), (await state(sam)).ignoredIdeas, [await ideasOf('new'), await ideasOf('saved')]], [2, [], 0, others])
+  eq('clear all: twice is harmless', (await api('DELETE', '/api/laneway/ideas?status=ignored', { token: sam })).json.removed, 0)
+  eq('clear all: none of them comes back', [(await post('ideas', { source: 'claude', title: 'Long ago', externalKey: 'old-1' })).json.deleted, (await post('ideas', { source: 'claude', title: 'Clay', externalKey: 'clay-1' })).json.deleted], [true, true])
+  eq('delete: our swipes on it go too', sql(`SELECT COUNT(*) AS n FROM lw_votes WHERE target = 'idea:${clay.id}'`), [{ n: 0 }])
+  const savedIdea = (await ideasOf('saved')).find((i) => i.placeId === tipo.id)
+  eq('delete: a saved idea goes, what it made stays', [(await api('DELETE', `/api/laneway/ideas/${savedIdea.id}`, { token: sam })).json.removed, has(await ideasOf('saved'), savedIdea.id)], [1, false])
+  eq('delete: places, plans, films and sits are as they were', await kept(), before)
+
   /* ---------- swipe to decide ---------- */
   r = await api('POST', '/api/laneway/ideas', { token: sam, body: { source: 'claude', title: 'Warehouse mini golf', cat: 'activity', area: 'Brunswick' } })
   const golf = r.json.idea
@@ -387,7 +487,6 @@ async function run() {
   eq('unfurl: needs a link or text', r.status, 400)
 
   /* ---------- types of our own, tags, days, price ---------- */
-  const post = (route, body, token = sam) => api('POST', `/api/laneway/${route}`, { token, body })
   r = await post('types', { name: 'shops' })
   eq('types: added', [r.status, r.json.type], [201, { key: 'my-shops', name: 'Shops' }])
   eq('types: Chloe has it too', (await state(chloe)).types, [{ key: 'my-shops', name: 'Shops' }])
@@ -454,6 +553,36 @@ async function run() {
   const found = (await post('ideas', { source: 'claude', title: 'Tiny bar', cat: 'bar', boxId: shotId })).json.idea
   await post('films', { title: 'Dune', boxId: shotId })
   eq('box: what was found settles it', [found?.boxId, (({ status, found: f }) => [status, f])((await state(sam)).box.find((b) => b.id === shotId))], [shotId, ['done', ['Tiny bar', 'Dune']]])
+
+  // Looking, stepping past, and several places from one thing
+  const boxOf = async (id) => (await state(sam)).box.find((b) => b.id === id)
+  const nextAfter = async (after, token = sam) => api('GET', `/api/laneway/box/next${after ? `?after=${after}` : ''}`, { token })
+  const second = (await post('box', { url: 'https://example.com/workshops' }, chloe)).json.item.id
+  const third = (await post('box', { url: 'https://example.com/nothing' })).json.item.id
+  const asItWas = (await state(sam)).box
+  eq('box: one after another, to the end', [(await nextAfter()).json.item?.id, (await nextAfter(linkId, chloe)).json.item?.id, (await nextAfter(second)).json.item?.id, (await nextAfter(third)).json.item], [linkId, second, third, null])
+  await api('GET', `/api/laneway/box/${second}`, { token: chloe })
+  eq('box: looking takes nothing out', [(await state(sam)).box, (await nextAfter()).json.waiting], [asItWas, 3])
+  const picks = []
+  for (const [name, token] of [['Bonsai workshop', sam], ['Terrarium workshop', chloe], ['Candle workshop', sam]]) picks.push(await post('places', { name, cat: 'activity', source: 'claude', boxId: second }, token))
+  eq('box: one thing, three places', [picks.map((x) => x.status), (await boxOf(second)).status, (await boxOf(second)).found], [[201, 201, 201], 'done', ['Bonsai workshop', 'Terrarium workshop', 'Candle workshop']])
+  eq('box: on from one that is done', (await nextAfter(second)).json.item?.id, third)
+  eq('box: an outsider cannot look, step past, answer or save from it', [
+    (await api('GET', `/api/laneway/box/${third}`, { token: outsider })).status, (await nextAfter(third, outsider)).status,
+    (await api('PUT', `/api/laneway/box/${third}`, { token: outsider, body: { status: 'done' } })).status, (await post('places', { name: 'Not theirs', boxId: third }, outsider)).status,
+  ], [404, 404, 404, 404])
+  await api('PUT', `/api/laneway/box/${third}`, { token: chloe, body: { status: 'done', reply: 'Nothing picked' } })
+  eq('box: nothing picked closes it', (({ status, reply, found: f }) => [status, reply, f])(await boxOf(third)), ['done', 'Nothing picked', []])
+  // What one of us puts in the box is asked for, even if it was turned down before
+  const askedFor = (await post('box', { url: 'https://example.com/clay' })).json.item.id
+  r = await post('ideas', { source: 'claude', title: 'Clay class', externalKey: 'clay-1', boxId: askedFor })
+  eq('box: a deleted find from the box comes back', [r.status, r.json.idea?.boxId], [201, askedFor])
+  await api('POST', `/api/laneway/ideas/${r.json.idea.id}/ignore`, { token: chloe })
+  eq('box: turned down, the same errand does not bring it back', (await post('ideas', { source: 'claude', title: 'Clay class', externalKey: 'clay-1', boxId: askedFor })).json.idea?.status, 'ignored')
+  const askedTwice = (await post('box', { url: 'https://example.com/clay?again' })).json.item.id
+  r = await post('ideas', { source: 'claude', title: 'Clay class', externalKey: 'clay-1', boxId: askedTwice })
+  eq('box: put in again, it does', [r.json.restored, r.json.idea?.status, r.json.idea?.boxId], [true, 'new', askedTwice])
+  for (const id of [second, third, askedFor, askedTwice]) await api('DELETE', `/api/laneway/box/${id}`, { token: sam })
   const photos = () => fs.readdirSync(path.join(dataDir, 'photos'))
   eq('box: the picture is kept with the meal photos', photos(), [`box-${shotId}.jpg`])
   eq('box: removed, picture too', [(await api('DELETE', `/api/laneway/box/${shotId}`, { token: chloe })).status, photos(), (await state(sam)).box.length], [200, [], 1])

@@ -116,6 +116,8 @@ function pkce() {
   return { verifier, challenge }
 }
 
+const pickOf = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k]]))
+
 async function signIn(clientId, email, { password = PASSWORD, challenge } = {}) {
   return json('POST', '/api/oauth/authorize', {
     form: {
@@ -151,6 +153,7 @@ function makeUser(email) {
 async function run() {
   await waitForServer()
   makeUser('sam@example.com')
+  makeUser('chloe@example.com')
   makeUser('other@example.com')
 
   /* ---------- discovery ---------- */
@@ -391,6 +394,27 @@ async function run() {
   ok('laneway_box_reply', t.data?.item?.reply === 'Already on the list' && t.data?.item?.status === 'done', t.text.slice(0, 300))
   t = await tool(T, 'laneway_add_film', { title: 'Past Lives', year: 2023 })
   ok('laneway_add_film', t.data?.created === true, t.text.slice(0, 300))
+
+  /* A chat about the box: look at all of it, show the finds, save the picks */
+  const inBox = async (url) => (await json('POST', '/api/laneway/box', { token: T, body: { url } })).json?.item?.id
+  const [one, two] = [await inBox('https://example.com/workshops'), await inBox('https://example.com/other')]
+  t = await tool(T, 'laneway_box_next')
+  const seen = [t.data?.item?.id]
+  t = await tool(T, 'laneway_box_next', { after: one })
+  seen.push(t.data?.item?.id)
+  t = await tool(T, 'laneway_box_next', { after: two })
+  eq('box in chat: one after another, then nothing, and all of it still there', [seen, t.data?.item, t.data?.waiting], [[one, two], null, 2])
+  const deal = { title: '2 for 1', when: 'Mondays', days: [0] }
+  const picks = [
+    await tool(T, 'laneway_add_place', { name: 'Bonsai workshop', cat: 'activity', tags: ['Craft'], price: '$89', days: [5], note: 'Two hours, tree included', boxId: one }),
+    await tool(T, 'laneway_add_place', { name: 'Terrarium workshop', cat: 'activity', deal, boxId: one }),
+  ]
+  const boxed = async (id) => (await tool(T, 'laneway_box_next', { id })).data?.item
+  eq('box in chat: two picks from one thing', [picks.map((p) => p.data?.place?.name), (await boxed(one))?.status, (await boxed(one))?.found, (await boxed(two))?.status], [['Bonsai workshop', 'Terrarium workshop'], 'done', ['Bonsai workshop', 'Terrarium workshop'], 'new'])
+  ok('laneway_add_place: with its deal', picks[1].data?.place?.deal?.title === '2 for 1' && picks[1].data.place.deal.days?.[0] === 0, picks[1].text.slice(0, 300))
+  t = await tool(T, 'laneway_box_reply', { id: two, message: 'Nothing picked', done: true })
+  eq('box in chat: none picked closes it', [(await boxed(two))?.status, (await boxed(two))?.found, (await tool(T, 'laneway_box_next')).data?.item], ['done', [], null])
+
   t = await tool(T, 'laneway_add_idea', { source: 'claude', title: 'x', cat: 'shops' })
   ok('laneway_add_idea: an unknown type says which there are', t.isError && /food, bar, activity, event/.test(t.text), t.text)
   t = await tool(T, 'laneway_overview')
@@ -412,6 +436,49 @@ async function run() {
   eq('scoping: another account sees none of these meals', t.data?.meals, [])
   t = await tool(other.access_token, 'delete_meal', { id: loggedId })
   ok('scoping: cannot delete another account\'s meal', t.isError)
+
+  /* ---------- Laneway ideas: both of us, and nobody else ---------- */
+  const C = (await connect(clientId, 'chloe@example.com')).access_token
+  const X = other.access_token
+  for (const [token, email] of [[T, 'chloe@example.com'], [C, 'sam@example.com']]) await json('PUT', '/api/partner', { token, body: { email } })
+  const list = async (token, status) => (await tool(token, 'laneway_list_ideas', status ? { status } : {})).data
+  const ignore = (id) => json('POST', `/api/laneway/ideas/${id}/ignore`, { token: T })
+  const addIdea = async (title, externalKey) => (await tool(T, 'laneway_add_idea', { source: 'claude', title, externalKey })).data?.idea?.id
+  const before = await tool(T, 'laneway_overview')
+  const [i1, i2, i3] = [await addIdea('Kiln night', 'k-1'), await addIdea('Net class', 'k-2'), await addIdea('Loom class', 'k-3')]
+  let l = await list(C)
+  ok('laneway_list_ideas: new ones, for Chloe too', l?.status === 'new' && l.total === l.ideas.length && [i1, i2, i3].every((id) => l.ideas.some((i) => i.id === id && i.status === 'new')), JSON.stringify(l)?.slice(0, 300))
+  t = await tool(C, 'laneway_update_idea', { id: i1, caption: 'Glaze and fire a pot', price: '$45' })
+  eq('laneway_update_idea: what is passed, and nothing else', pickOf(t.data?.idea, ['title', 'caption', 'price', 'externalKey', 'status']), { title: 'Kiln night', caption: 'Glaze and fire a pot', price: '$45', externalKey: 'k-1', status: 'new' })
+  for (const args of [{ id: 'nope', price: 'Free' }, { price: 'Free' }, { id: i1, status: 'saved' }]) ok(`laneway_update_idea: refuses ${JSON.stringify(args)}`, (await tool(T, 'laneway_update_idea', args)).isError)
+  for (const id of [i1, i2, i3]) await ignore(id)
+  l = await list(C, 'ignored')
+  eq('laneway_list_ideas: ignored', l?.ideas.map((i) => i.id).sort(), [i1, i2, i3].sort())
+  ok('laneway_list_ideas: a status there is not', (await tool(T, 'laneway_list_ideas', { status: 'old' })).isError)
+  ok('laneway_overview: ignored ones are not in it', !(await tool(T, 'laneway_overview')).data.ideas.some((i) => [i1, i2, i3].includes(i.id)))
+
+  ok('scoping: others cannot change or delete our ideas', (await tool(X, 'laneway_update_idea', { id: i1, title: 'x' })).isError && (await tool(X, 'laneway_delete_idea', { id: i1 })).isError)
+  eq('scoping: nor see them, nor clear them', [(await list(X, 'ignored')).total, (await tool(X, 'laneway_delete_idea', { allIgnored: true })).data?.removed, (await list(T, 'ignored')).total], [0, 0, 3])
+
+  for (const args of [{}, { id: i1, allIgnored: true }, { allIgnored: false }, { id: '' }]) ok(`laneway_delete_idea: refuses ${JSON.stringify(Object.keys(args))}`, (await tool(T, 'laneway_delete_idea', args)).isError)
+  eq('laneway_delete_idea: and deleted nothing', (await list(T, 'ignored')).total, 3)
+  eq('laneway_delete_idea: one, by Chloe', [(await tool(C, 'laneway_delete_idea', { id: i1 })).data?.removed, (await list(T, 'ignored')).total], [1, 2])
+  eq('laneway_delete_idea: all ignored', [(await tool(T, 'laneway_delete_idea', { allIgnored: true })).data?.removed, (await list(C, 'ignored')).total], [2, 0])
+  t = await tool(C, 'laneway_add_idea', { source: 'claude', title: 'Kiln night', externalKey: 'k-1' })
+  eq('laneway_add_idea: a deleted find stays away, for both', [t.data?.created, t.data?.deleted, t.data?.idea], [false, true, null])
+  t = await tool(C, 'laneway_add_idea', { source: 'claude', title: 'Kiln night', externalKey: 'k-1', again: true })
+  eq('laneway_add_idea: again on purpose', [t.data?.created, t.data?.idea?.status], [true, 'new'])
+  await tool(T, 'laneway_delete_idea', { id: t.data?.idea?.id })
+  const after = await tool(T, 'laneway_overview')
+  const lists = ['places', 'plans', 'films', 'ideas']
+  eq('laneway_delete_idea: places, plans, films and other ideas are as they were', pickOf(after.data, lists), pickOf(before.data, lists))
+
+  /* What Claude is told */
+  const tools = (await rpc(T, 'tools/list')).json.result.tools
+  const told = (n) => tools.find((x) => x.name === n)
+  ok('laneway_delete_idea: says to ask first, and is marked as deleting', /Ask the user first/.test(told('laneway_delete_idea').description) && told('laneway_delete_idea').annotations.destructiveHint === true)
+  ok('laneway_box_next: waits for picks in chat, inbox only when unattended', /numbered list[\s\S]*wait for their picks[\s\S]*unattended run[\s\S]*laneway_add_idea/.test(told('laneway_box_next').description))
+  for (const n of ['laneway_add_idea', 'laneway_update_idea', 'laneway_add_place', 'laneway_update_place']) ok(`${n}: has the entry format`, /one entry per venue or activity[\s\S]*80 characters[\s\S]*one or two/.test(told(n).description))
 
   /* ---------- refresh ---------- */
   r = await json('POST', '/api/oauth/token', { form: { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId } })

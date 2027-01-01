@@ -18,8 +18,8 @@ import { addLink, addPicture, itemForClaude, pictureBytes, removeItem, updateIte
 import { addFilm, removeFilm, updateFilm } from '../lib/laneway/films.js'
 import { unfurl } from '../lib/laneway/links.js'
 import {
-  acceptIdea, addAccount, addIdea, archivePlace, cleanKeen, createPlace, createPlan, deletePlan, deleteSit, ignoreIdea, removeAccount,
-  saveSit, setSettings, statePayload, swipe, updatePlace, updatePlan,
+  acceptIdea, addAccount, addIdea, archivePlace, cleanKeen, createPlace, createPlan, deleteIdea, deleteIgnored, deletePlan, deleteSit, ideasBy,
+  ignoreIdea, removeAccount, restoreIdea, saveSit, setSettings, statePayload, swipe, updateIdea, updatePlace, updatePlan,
 } from '../lib/laneway/store.js'
 import { addType, removeType, renameType } from '../lib/laneway/types.js'
 
@@ -112,10 +112,10 @@ export function registerLanewayRoutes(router) {
     sendJson(res, 201, { ok: true, item })
   })
 
-  // For the connector: one item (or "next") with its picture in the JSON.
-  router.get('/api/laneway/box/:id', async ({ req, res, params }) => {
+  // For the connector: one item (or "next", or the next one ?after= another) with its picture in the JSON.
+  router.get('/api/laneway/box/:id', async ({ req, res, params, query }) => {
     const { db, householdId } = ctx(req)
-    sendJson(res, 200, { ok: true, ...itemForClaude(db, householdId, params.id) })
+    sendJson(res, 200, { ok: true, ...itemForClaude(db, householdId, params.id, query?.get('after')) })
   })
 
   router.get('/api/laneway/box/:id/picture', async ({ req, res, params }) => {
@@ -177,8 +177,30 @@ export function registerLanewayRoutes(router) {
 
   router.post('/api/laneway/ideas', async ({ req, res }) => {
     const { user, db, householdId } = ctx(req)
-    const { idea, created } = await addIdea(db, householdId, user, asObject(await readJsonBody(req)))
-    sendJson(res, created ? 201 : 200, { ok: true, idea, created })
+    const out = await addIdea(db, householdId, user, asObject(await readJsonBody(req)))
+    sendJson(res, out.created ? 201 : 200, { ok: true, ...out })
+  })
+
+  router.get('/api/laneway/ideas', async ({ req, res, query }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ideas: ideasBy(db, householdId, query?.get('status')) })
+  })
+
+  router.put('/api/laneway/ideas/:id', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ...(await updateIdea(db, householdId, params.id, asObject(await readJsonBody(req)))) })
+  })
+
+  router.delete('/api/laneway/ideas/:id', async ({ req, res, params }) => {
+    const { user, db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ...deleteIdea(db, householdId, user, params.id) })
+  })
+
+  // All the ignored ones. It has to say so: a delete that lost its id must not clear anything.
+  router.delete('/api/laneway/ideas', async ({ req, res, query }) => {
+    const { user, db, householdId } = ctx(req)
+    if (query?.get('status') !== 'ignored') throw new HttpError(400, 'Only ignored ideas can be cleared together: status=ignored')
+    sendJson(res, 200, { ok: true, ...deleteIgnored(db, householdId, user) })
   })
 
   router.post('/api/laneway/ideas/:id/accept', async ({ req, res, params }) => {
@@ -190,6 +212,11 @@ export function registerLanewayRoutes(router) {
   router.post('/api/laneway/ideas/:id/ignore', async ({ req, res, params }) => {
     const { user, db, householdId } = ctx(req)
     sendJson(res, 200, { ok: true, ...ignoreIdea(db, householdId, user, params.id) })
+  })
+
+  router.post('/api/laneway/ideas/:id/restore', async ({ req, res, params }) => {
+    const { db, householdId } = ctx(req)
+    sendJson(res, 200, { ok: true, ...restoreIdea(db, householdId, params.id) })
   })
 
   router.post('/api/laneway/swipes', async ({ req, res }) => {

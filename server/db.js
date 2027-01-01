@@ -793,6 +793,14 @@ CREATE TABLE IF NOT EXISTS lw_ideas (             -- a suggestion waiting for a 
 CREATE INDEX IF NOT EXISTS idx_lw_ideas_household ON lw_ideas(household_id, status, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_lw_ideas_key ON lw_ideas(household_id, external_key) WHERE external_key IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS lw_idea_keys (         -- all that is kept of a deleted idea: its key, so the same find isn't suggested again
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  external_key TEXT NOT NULL,                     -- as on lw_ideas
+  deleted_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  deleted_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (household_id, external_key)
+);
+
 CREATE TABLE IF NOT EXISTS lw_votes (             -- swipe to decide: one person's keen / not for me
   household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
   target       TEXT NOT NULL,                     -- idea:<id> | place:<id>

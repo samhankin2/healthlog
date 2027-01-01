@@ -18,11 +18,12 @@ import { bool01, coord, dayOrNull, longText, oneOf, parseJson, stars, text, time
 import { filmsList } from './films.js'
 import { coordsFromUrl, geocode, lookupQuery, validCoords } from './geo.js'
 import { lanewayNight, mealSyncOn } from './nights.js'
-import { catOf, cleanTags, ownTypes } from './types.js'
+import { catOf, cleanTags, findCat, ownTypes } from './types.js'
 
 const SOURCES = ['app', 'share', 'instagram', 'gmail', 'swipe', 'deal', 'claude', 'bingo']
 const IDEA_SOURCES = ['instagram', 'gmail', 'share', 'claude', 'deal']
 const IDEA_KINDS = ['post', 'booking', 'tickets', 'newsletter', 'offer']
+const IDEA_STATUSES = ['new', 'saved', 'ignored']
 
 /** A deal: { title, when?, days?: 0-6 (Monday first), ends?, until?: YYYY-MM-DD, source?, url? } */
 export function cleanDeal(v) {
@@ -466,15 +467,26 @@ export function ideaOut(row, votes = []) {
   }
 }
 
-/** Open ideas, plus ones settled in the last 14 days (so "Saved" still shows on the card). */
+const votesIn = (db, householdId) => db.prepare('SELECT * FROM lw_votes WHERE household_id = ?').all(householdId)
+
+/** Open ideas, plus ones saved in the last 14 days (so "Saved" still shows on the card). Ignored ones are only in `ideasBy`. */
 export function ideasList(db, householdId) {
-  const votes = db.prepare('SELECT * FROM lw_votes WHERE household_id = ?').all(householdId)
+  const votes = votesIn(db, householdId)
   return db
     .prepare(
-      `SELECT * FROM lw_ideas WHERE household_id = ? AND (status = 'new' OR resolved_at >= datetime('now', '-14 days'))
+      `SELECT * FROM lw_ideas WHERE household_id = ? AND (status = 'new' OR (status = 'saved' AND resolved_at >= datetime('now', '-14 days')))
         ORDER BY created_at DESC, id LIMIT 300`,
     )
     .all(householdId)
+    .map((r) => ideaOut(r, votes))
+}
+
+/** Every idea that is new, saved or ignored, however old; the latest first. */
+export function ideasBy(db, householdId, status) {
+  const votes = votesIn(db, householdId)
+  return db
+    .prepare('SELECT * FROM lw_ideas WHERE household_id = ? AND status = ? ORDER BY COALESCE(resolved_at, created_at) DESC, id')
+    .all(householdId, oneOf(status, 'status', IDEA_STATUSES, 'new'))
     .map((r) => ideaOut(r, votes))
 }
 
@@ -484,52 +496,104 @@ function findIdea(db, householdId, id) {
   return row
 }
 
+/** Validated column values from a request body (only the keys given), as for a place. */
+function ideaFields(db, householdId, body, { creating }) {
+  const needed = (v) => creating || v !== undefined
+  const deal = cleanDeal(body.deal)
+  const f = {
+    kind: needed(body.kind) ? oneOf(body.kind, 'kind', IDEA_KINDS, 'post') : undefined,
+    handle: text(body.handle, 'handle', 80),
+    subject: text(body.subject, 'subject', 200),
+    title: needed(body.title) ? text(body.title, 'title', 160, { required: true }) : undefined,
+    caption: longText(body.caption, 'caption', 2000),
+    cat: needed(body.cat) ? catOf(db, householdId, body.cat) : undefined,
+    ...sortFields(db, householdId, body),
+    area: text(body.area, 'area', 120),
+    address: text(body.address, 'address', 300),
+    lat: coord(body.lat, 'lat', 90),
+    lng: coord(body.lng, 'lng', 180),
+    url: text(body.url, 'url', 500),
+    date: dayOrNull(body.date, 'date'),
+    time: timeOrNull(body.time, 'time'),
+    deal: deal && JSON.stringify(deal),
+    place_id: body.placeId === undefined ? undefined : body.placeId ? findPlace(db, householdId, body.placeId).id : null,
+  }
+  if ((f.lat === undefined) !== (f.lng === undefined) || (f.lat === null) !== (f.lng === null)) throw new HttpError(400, 'lat and lng go together')
+  return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined))
+}
+
+/** Where an idea is: a Maps link's coordinates, or a lookup of its address / name. */
+async function locateIdea(db, { url, title, area, address }) {
+  const at = (url && coordsFromUrl(url)) || (address || area ? await geocode(db, address || `${title}, ${area}`) : null)
+  return { lat: at?.lat ?? null, lng: at?.lng ?? null }
+}
+
+/**
+ * The same find, from before: still an idea, or deleted with only its key kept.
+ * Asking for it on purpose (`again`, or one of us put it in the box) brings back
+ * an ignored one and lets a deleted one in; otherwise it stays away.
+ */
+function seenBefore(db, householdId, key, { again, boxId }) {
+  if (!key) return null
+  const dup = db.prepare('SELECT * FROM lw_ideas WHERE household_id = ? AND external_key = ?').get(householdId, key)
+  if (!dup) {
+    const deleted = db.prepare('SELECT 1 FROM lw_idea_keys WHERE household_id = ? AND external_key = ?').get(householdId, key)
+    return deleted && !again && !boxId ? { idea: null, created: false, deleted: true } : null
+  }
+  // From the very thing in the box it came from: that one was already turned down.
+  const restored = dup.status === 'ignored' && (again === true || Boolean(boxId && boxId !== dup.box_id))
+  return withTx(db, () => {
+    if (boxId) foundIn(db, householdId, boxId, dup.title)
+    if (restored) {
+      restoreIdea(db, householdId, dup.id)
+      if (boxId) db.prepare('UPDATE lw_ideas SET box_id = ? WHERE id = ?').run(boxId, dup.id)
+    }
+    return { idea: ideaOut(findIdea(db, householdId, dup.id)), created: false, restored: restored || undefined }
+  })
+}
+
 /**
  * Add a suggestion. `externalKey` (a post URL, an email's message id) makes
  * it idempotent: the same find posted twice returns the first one.
  */
 export async function addIdea(db, householdId, user, body) {
+  if (body.again !== undefined && typeof body.again !== 'boolean') throw new HttpError(400, 'again must be true or false')
   const key = text(body.externalKey, 'externalKey', 300) ?? text(body.url, 'url', 500) ?? null
-  if (key) {
-    const dup = db.prepare('SELECT * FROM lw_ideas WHERE household_id = ? AND external_key = ?').get(householdId, key)
-    if (dup) {
-      if (body.boxId) foundIn(db, householdId, body.boxId, dup.title)
-      return { idea: ideaOut(dup), created: false }
-    }
+  const before = seenBefore(db, householdId, key, body)
+  if (before) return before
+  const f = ideaFields(db, householdId, body, { creating: true })
+  const source = oneOf(body.source, 'source', IDEA_SOURCES, 'claude')
+  if (f.lat == null) Object.assign(f, await locateIdea(db, f))
+  return withTx(db, () => {
+    // Asked again after the lookup: the same find can arrive twice at once.
+    const since = seenBefore(db, householdId, key, body)
+    if (since) return since
+    const id = randomUUID()
+    const row = { id, household_id: householdId, source, ...f, external_key: key, created_by: user.id, box_id: body.boxId ? foundIn(db, householdId, body.boxId, f.title) : null }
+    const cols = Object.keys(row)
+    db.prepare(`INSERT INTO lw_ideas (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...Object.values(row))
+    if (key) db.prepare('DELETE FROM lw_idea_keys WHERE household_id = ? AND external_key = ?').run(householdId, key) // the idea holds it again
+    return { idea: ideaOut(findIdea(db, householdId, id)), created: true }
+  })
+}
+
+/** Correct an idea before anyone says yes: only the fields given change. Its key stays, so it is still the same find. */
+export async function updateIdea(db, householdId, id, body) {
+  const open = () => {
+    const row = findIdea(db, householdId, id)
+    if (row.status === 'saved') throw new HttpError(409, 'Already saved: change the place or the plan instead')
+    return row
   }
-  const placeId = body.placeId ? findPlace(db, householdId, body.placeId).id : null
-  let lat = coord(body.lat, 'lat', 90) ?? null
-  let lng = coord(body.lng, 'lng', 180) ?? null
-  if ((lat === null) !== (lng === null)) throw new HttpError(400, 'lat and lng go together')
-  const url = text(body.url, 'url', 500) ?? null
-  const title = text(body.title, 'title', 160, { required: true })
-  const area = text(body.area, 'area', 120) ?? null
-  const address = text(body.address, 'address', 300) ?? null
-  if (lat === null && url) {
-    const c = coordsFromUrl(url)
-    if (c) ({ lat, lng } = c)
+  const row = open()
+  const f = ideaFields(db, householdId, body, { creating: false })
+  const moved = ['address', 'area'].some((c) => c in f && f[c] !== row[c]) || (f.url && f.url !== row.url && coordsFromUrl(f.url))
+  if (moved && !('lat' in f)) {
+    Object.assign(f, await locateIdea(db, { ...row, ...f }))
+    open() // one of us may have saved or deleted it while we looked
   }
-  if (lat === null && (address || area)) {
-    const hit = await geocode(db, address || `${title}, ${area}`)
-    if (hit) ({ lat, lng } = hit)
-  }
-  const deal = cleanDeal(body.deal) ?? null
-  const f = sortFields(db, householdId, body)
-  const id = randomUUID()
-  const save = db.prepare(
-    `INSERT INTO lw_ideas (id, household_id, source, kind, handle, subject, title, caption, cat, tags, days, price, area, address, lat, lng, url,
-       date, time, deal, place_id, external_key, created_by, box_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-  const row = [
-    id, householdId, oneOf(body.source, 'source', IDEA_SOURCES, 'claude'), oneOf(body.kind, 'kind', IDEA_KINDS, 'post'),
-    text(body.handle, 'handle', 80) ?? null, text(body.subject, 'subject', 200) ?? null, title,
-    longText(body.caption, 'caption', 2000) ?? null, catOf(db, householdId, body.cat), f.tags ?? '[]', f.days ?? '[]', f.price ?? null, area, address,
-    lat, lng, url, dayOrNull(body.date, 'date') ?? null, timeOrNull(body.time, 'time') ?? null, deal ? JSON.stringify(deal) : null,
-    placeId, key, user.id,
-  ]
-  withTx(db, () => save.run(...row, body.boxId ? foundIn(db, householdId, body.boxId, title) : null))
-  return { idea: ideaOut(findIdea(db, householdId, id)), created: true }
+  const cols = Object.keys(f)
+  if (cols.length) db.prepare(`UPDATE lw_ideas SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(f), row.id)
+  return { idea: ideaOut(findIdea(db, householdId, row.id), votesIn(db, householdId)) }
 }
 
 const resolveIdea = (db, id, status, user, placeId) =>
@@ -611,9 +675,45 @@ export async function acceptIdea(db, householdId, user, id, body = {}) {
 
 export function ignoreIdea(db, householdId, user, id) {
   const idea = findIdea(db, householdId, id)
-  resolveIdea(db, idea.id, 'ignored', user, null)
+  if (idea.status === 'saved') throw new HttpError(409, 'Already saved')
+  if (idea.status === 'new') resolveIdea(db, idea.id, 'ignored', user, null)
   return { idea: ideaOut(findIdea(db, householdId, idea.id)) }
 }
+
+/** An ignored idea waits for a yes again. */
+export function restoreIdea(db, householdId, id) {
+  const idea = findIdea(db, householdId, id)
+  if (idea.status === 'saved') throw new HttpError(409, 'Already saved')
+  // Its type may have been removed since: only ideas still waiting hold on to one.
+  const cat = findCat(ownTypes(db, householdId), idea.cat) ?? 'activity'
+  db.prepare("UPDATE lw_ideas SET status = 'new', resolved_at = NULL, resolved_by = NULL, cat = ? WHERE id = ?").run(cat, idea.id)
+  return { idea: ideaOut(findIdea(db, householdId, idea.id), votesIn(db, householdId)) }
+}
+
+/**
+ * Delete ideas for good, and our swipes on them. Only the key is kept. A place,
+ * plan or film made from an idea is its own thing and is never touched.
+ */
+function forget(db, householdId, user, rows) {
+  const keep = db.prepare(
+    `INSERT INTO lw_idea_keys (household_id, external_key, deleted_by) VALUES (?, ?, ?)
+     ON CONFLICT(household_id, external_key) DO UPDATE SET deleted_by = excluded.deleted_by, deleted_at = datetime('now')`,
+  )
+  const votes = db.prepare('DELETE FROM lw_votes WHERE household_id = ? AND target = ?')
+  const idea = db.prepare('DELETE FROM lw_ideas WHERE household_id = ? AND id = ?')
+  for (const row of rows) {
+    if (row.external_key) keep.run(householdId, row.external_key, user.id)
+    votes.run(householdId, `idea:${row.id}`)
+    idea.run(householdId, row.id)
+  }
+  return { removed: rows.length }
+}
+
+export const deleteIdea = (db, householdId, user, id) => withTx(db, () => forget(db, householdId, user, [findIdea(db, householdId, id)]))
+
+/** Everything we said no to, however long ago. */
+export const deleteIgnored = (db, householdId, user) =>
+  withTx(db, () => forget(db, householdId, user, db.prepare("SELECT id, external_key FROM lw_ideas WHERE household_id = ? AND status = 'ignored'").all(householdId)))
 
 /* ---------- swipe to decide ---------- */
 
@@ -693,6 +793,7 @@ export function statePayload(db, householdId, user) {
     sits: sitsList(db, householdId),
     plans: plansList(db, householdId),
     ideas: ideasList(db, householdId),
+    ignoredIdeas: db.prepare("SELECT COUNT(*) AS n FROM lw_ideas WHERE household_id = ? AND status = 'ignored'").get(householdId).n,
     films: filmsList(db, householdId),
     box: boxList(db, householdId),
     accounts: accountsList(db, householdId),

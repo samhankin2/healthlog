@@ -102,7 +102,7 @@ qa/                   smoke / API / browser checks; run-all.mjs is `npm test`, w
                       mcp-test.mjs: MCP connector - OAuth sign-in, every tool, refresh, scoping
                       target-periods-test.mjs: dated calorie targets - routes, overlaps, per-day dashboard targets
                       laneway-api-test.mjs: Laneway API with a fake Nominatim - list, sits, calendar,
-                      meal-plan out nights and conflicts, ideas, swipes, scoping, types and tags, films,
+                      meal-plan out nights and conflicts, ideas (ignored, deleted, found again), swipes, scoping, types and tags, films,
                       the box, reading links (saved pages, no web)
                       bingo-api-test.mjs: Bingo API with fake feeds and a movable day - counts, streaks,
                       watch matches, sync, reminders, MCP tools

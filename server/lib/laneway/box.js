@@ -4,7 +4,8 @@
  * A screenshot or a link waits here until Claude works through the box over the
  * MCP connector, which runs on our own Claude plan: nothing on this server reads
  * the picture. What Claude finds comes back as an idea, place or film with
- * `boxId`, which takes it out of the box.
+ * `boxId`, which takes it out of the box; more can still follow from the same
+ * one. Reading it doesn't.
  *
  * Pictures sit beside the meal photos (DATA_DIR/photos), so the same backup
  * takes them. Settled ones are deleted after two weeks.
@@ -88,12 +89,22 @@ export function pictureBytes(db, householdId, id) {
   return fs.readFileSync(file)
 }
 
-/** One thing to look up, with its picture as base64: this one, or the oldest still waiting (`next`). */
-export function itemForClaude(db, householdId, id) {
+/**
+ * One thing to look up, with its picture as base64: this one, or the oldest still
+ * waiting (`next`). Looking changes nothing, so `after` is how to go on to the
+ * one behind it while it waits for our picks.
+ */
+export function itemForClaude(db, householdId, id, after = null) {
   const waiting = waitingIn(db, householdId)
+  const past = after ? findItem(db, householdId, after).id : null
   const row =
     id === 'next'
-      ? db.prepare("SELECT * FROM lw_box WHERE household_id = ? AND status = 'new' ORDER BY created_at, rowid LIMIT 1").get(householdId)
+      ? db
+          .prepare(
+            `SELECT * FROM lw_box WHERE household_id = ? AND status = 'new'
+                AND (? IS NULL OR (created_at, rowid) > (SELECT created_at, rowid FROM lw_box WHERE id = ?)) ORDER BY created_at, rowid LIMIT 1`,
+          )
+          .get(householdId, past, past)
       : findItem(db, householdId, id)
   if (!row) return { item: null, waiting }
   const image = row.url === null ? { mimeType: 'image/jpeg', data: pictureBytes(db, householdId, row.id).toString('base64') } : undefined

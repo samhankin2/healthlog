@@ -376,7 +376,9 @@ instagram|gmail|share|claude|deal, `kind` post|booking|tickets|newsletter|offer,
 `handle`, `subject`, `title`, `caption`, place fields, `date`/`time`, `deal`,
 `tags`/`days`/`price` as on a place, `box_id` what in the box it was found
 from, `place_id`, `status` new|saved|ignored, `external_key` unique per
-household). `drinks` on both tables is unused: a food place for a drink, before
+household). `lw_idea_keys` (`household_id`, `external_key`, `deleted_by`,
+`deleted_at`): all that is kept of a deleted idea, so the same find isn't
+suggested again. `drinks` on both tables is unused: a food place for a drink, before
 `bar` was a type (`migrateLanewayBars` turned them into bars, once).
 `lw_types` (`household_id`, `key` `my-<slug>`, `name`): our own types.
 `lw_films`: the watchlist (`title`, `year`, `where_on`, `note`, `link`, `keen`,
@@ -1391,7 +1393,7 @@ as this one; same sign-in token). Every route resolves the caller's
 household as the meal planner does (`ensureHousehold`) and scopes to it.
 ```
 GET    /api/laneway/state      -> 200 { ok, members:[{id,name,me}], settings:{mealSync}, places[], sits[], plans[],
-                                        ideas[] (new + settled in the last 14 days, each with votes[]), accounts['@h'],
+                                        ideas[] (new + saved in the last 14 days, each with votes[]), ignoredIdeas (how many), accounts['@h'],
                                         myVotes:[{target,keen}], types:[{key,name}] (our own only), films[],
                                         box[] (waiting, then settled in the last 14 days) }
 PUT    /api/laneway/settings { mealSync } -> 200 { ok, settings, marked }   # marked: nights from today on the meal
@@ -1410,9 +1412,16 @@ POST   /api/laneway/plans { date, time?, title?|placeId, label?, dinnerOut?, not
 PUT    /api/laneway/plans/:id { same, all optional } -> 200 { ok, plan, meal }
 DELETE /api/laneway/plans/:id -> 200 { ok, removed }
 POST   /api/laneway/ideas { source, kind?, title, caption?, cat?, tags?, days?, price?, boxId?, area?, address?, url?, handle?, subject?, date?, time?,
-                            deal?, placeId?, externalKey? } -> 201 { ok, idea, created:true } | 200 created:false (same key)
+                            deal?, placeId?, externalKey?, again? } -> 201 { ok, idea, created:true }
+                             | 200 { idea, created:false } (same key; restored:true if it was ignored and is back)
+                             | 200 { idea:null, created:false, deleted:true } (same key as a deleted one)
+GET    /api/laneway/ideas?status=new|saved|ignored -> 200 { ok, ideas[] }   # new if left out; however old, latest first
+PUT    /api/laneway/ideas/:id { kind?, title?, caption?, cat?, tags?, days?, price?, area?, address?, lat?, lng?, url?, handle?,
+                            subject?, date?, time?, deal?, placeId? } -> 200 { ok, idea }   # only what is given; 409 saved
+DELETE /api/laneway/ideas/:id -> 200 { ok, removed:1 }   # any status; what it became stays
+DELETE /api/laneway/ideas?status=ignored -> 200 { ok, removed }   # all the ignored ones; 400 without that status
 POST   /api/laneway/ideas/:id/accept { keen?, replaceMeal? } -> 200 { ok, idea, place, plan, meal }   # 409 settled
-POST   /api/laneway/ideas/:id/ignore -> 200 { ok, idea }
+POST   /api/laneway/ideas/:id/ignore -> 200 { ok, idea };  POST /api/laneway/ideas/:id/restore -> 200 { ok, idea }   # 409 saved
 POST   /api/laneway/swipes { type:'idea'|'place', id, keen } -> 200 { ok, match, place }
 POST   /api/laneway/accounts { handle } -> 200 { ok, accounts };  DELETE /api/laneway/accounts/:handle
 POST   /api/laneway/unfurl { url?, text? } -> 200 { ok, draft:{ url, name, area, address, caption, handle, lat, lng, cat,
@@ -1424,7 +1433,7 @@ POST   /api/laneway/films { title, year?, where?, note?, link?, keen?, boxId? } 
                              # already waiting: 200 created:false, the caller is keen too and blanks are filled
 PUT    /api/laneway/films/:id { any of the above, watched?, rating? };  DELETE /api/laneway/films/:id
 POST   /api/laneway/box      image/jpeg body (at most 104,000 bytes), or { url, note? } -> 201 { ok, item }
-GET    /api/laneway/box/:id  (or "next", the oldest waiting) -> 200 { ok, item, waiting, image?:{mimeType,data} }
+GET    /api/laneway/box/:id  (or "next", the oldest waiting; "next?after=<id>", the one behind that) -> 200 { ok, item, waiting, image?:{mimeType,data} }
 GET    /api/laneway/box/:id/picture -> the JPEG
 PUT    /api/laneway/box/:id { note?, status?, reply? }   # a new note on a stuck one puts it back to new
 DELETE /api/laneway/box/:id
@@ -1453,6 +1462,12 @@ Rules:
   with a date becomes a plan (a booking also makes or reuses the place);
   anything else becomes a place. `externalKey` (or the URL) makes adding
   idempotent, so an ignored find never comes back.
+- **Ignored ideas** are only in the Ignored view (`GET ideas?status=ignored`);
+  either of us can put one back or delete it, or clear them all. Deleting
+  removes the idea and our swipes on it, never a place, plan, film or sit, and
+  keeps only its key. A find with that key is then skipped, unless it is asked
+  for: `again:true`, or a `boxId` (one of us put it in the box). Adding a
+  place never looks at keys.
 - **Swipe to decide.** Each of us swipes on our own phone. Both keen on an
   idea saves it with both keen; keen on a place adds you to its keen list.
 - **Instagram and Gmail** have no API that lets this server read a feed or an
@@ -1472,9 +1487,16 @@ Rules:
   our own Claude plan over the MCP connector, never on the server's AI key.
   `laneway_box_next` hands over one thing at a time, a picture as an MCP image
   (Claude takes about 150,000 characters a result, hence the size limit).
-  Adding an idea, place or film with `boxId` settles it; `laneway_box_reply`
-  asks us something (`stuck`) or closes it. Finds are ideas, so they still need
-  a yes.
+  Looking changes nothing; `?after=<id>` gives the one behind it. Adding an
+  idea, place or film with `boxId` settles it, and more can follow from the same
+  one; `laneway_box_reply` asks us something (`stuck`) or closes it.
+- **Nothing is added without a yes.** In a chat, Claude shows its finds as a
+  numbered list, waits for our picks and saves only those (`laneway_add_place`
+  with `boxId`); none picked closes the item. A scheduled run has nobody to
+  ask, so its finds go to the Ideas inbox. The tool descriptions and the server
+  instructions say so, with how an entry is written (`entryFormat`): one per
+  venue or activity, a short name, a one-line note, one or two tags, and the
+  rest in its own field.
 
 ### Bingo
 
@@ -1579,7 +1601,7 @@ Validation, household scoping and rate limits are therefore the app's own.
 | Garmin (read-only) | `list_activities`, `get_daily_activity`, `get_garmin_status` — no sync tool (§6 "Garmin" login rules) |
 | Meal plan | `get_household`, `get_meal_plan` (no `start` → the current plan), `list_meal_plans`, `start_meal_plan`, `set_dinner`, `clear_dinner`, `move_dinner`, `list_planner_meals`, `add_planner_meal`, `rate_meal`, `get_meal_history` |
 | Want to make | `list_wants`, `add_want`, `update_want`, `delete_want` |
-| Laneway | `laneway_overview`, `laneway_add_idea`, `laneway_add_place`, `laneway_update_place`, `laneway_add_film`, `laneway_plan`, `laneway_box_next`, `laneway_box_reply` |
+| Laneway | `laneway_overview`, `laneway_list_ideas`, `laneway_add_idea`, `laneway_update_idea`, `laneway_delete_idea`, `laneway_add_place`, `laneway_update_place`, `laneway_add_film`, `laneway_plan`, `laneway_box_next`, `laneway_box_reply` |
 | Bingo | `bingo_card` (one `square` for its detail), `bingo_log`, `bingo_cross_off`, `bingo_streak_day` |
 | Shopping | `get_shopping_list`, `add_shopping_item` (no `week` → the current plan's list), `update_shopping_item`, `remove_shopping_item` |
 
