@@ -170,14 +170,16 @@ function mockUsual(user) {
  * What a meal usually needs. If we have never shopped for it, ask AI once
  * and save its list (marked as suggested), so the next time it is planned
  * the same ingredients are there without asking again. Adding one to a list
- * makes it ours. Returns [] when AI can't answer; nothing is saved then.
+ * makes it ours. `more` asks AI even when something is saved (a meal we have
+ * only typed an item or two for) and adds what is missing. When AI can't
+ * answer nothing is saved, and what we had is returned.
  */
-export async function suggestUsual(db, householdId, dishId, optionIds = []) {
+export async function suggestUsual(db, householdId, dishId, optionIds = [], { more = false } = {}) {
   const dish = findDish(db, householdId, dishId)
   const saved = () =>
     db.prepare('SELECT name, qty, source FROM dish_usual_items WHERE dish_id = ? ORDER BY updated_at DESC, name LIMIT 30').all(dishId).map(usualPayload)
   const have = saved()
-  if (have.length) return have
+  if (have.length && !more) return have
 
   const ids = Array.isArray(optionIds) ? optionIds.filter((x) => typeof x === 'string').slice(0, 4) : []
   const options = ids.length
@@ -186,7 +188,7 @@ export async function suggestUsual(db, householdId, dishId, optionIds = []) {
   const lines = [`Dish: ${dish.name}${options.length ? ` (${options.join(', ')})` : ''}`]
   if (dish.tips) lines.push(`Our notes: ${String(dish.tips).slice(0, 300)}`)
   const res = await askJson({ system: USUAL_SYSTEM, user: lines.join('\n'), mock: mockUsual, timeoutMs: 25000 })
-  if (!res.ok || !Array.isArray(res.data?.items)) return []
+  if (!res.ok || !Array.isArray(res.data?.items)) return have
 
   const seen = new Set()
   const clean = []
@@ -201,7 +203,7 @@ export async function suggestUsual(db, householdId, dishId, optionIds = []) {
   }
   withTx(db, () => {
     // Someone may have added things for this meal while AI was thinking: theirs win.
-    if (db.prepare('SELECT 1 FROM dish_usual_items WHERE dish_id = ?').get(dishId)) return
+    if (!more && db.prepare('SELECT 1 FROM dish_usual_items WHERE dish_id = ?').get(dishId)) return
     const insert = db.prepare("INSERT OR IGNORE INTO dish_usual_items (household_id, dish_id, name_key, name, qty, source) VALUES (?, ?, ?, ?, ?, 'ai')")
     for (const it of clean) insert.run(householdId, dishId, it.key, it.name, it.qty)
   })

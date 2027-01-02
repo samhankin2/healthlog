@@ -393,6 +393,21 @@ async function runWeek({ sam, chloe, alex }) {
     await api('POST', '/api/planner/shopping/items', { token: sam, body: { week: '2027-09-08', name: 'basil' } })
     eq('plans: its shopping list runs to its last night', (await api('GET', '/api/planner/shopping?week=2027-09-08', { token: sam })).json?.to, '2027-09-14')
     eq('plans: a fresh list follows its plan too', (await api('GET', '/api/planner/shopping?week=2027-09-03', { token: sam })).json?.to, '2027-09-07')
+    // Nights off the start: the last night stays, and the shopping list comes along
+    const second = (await api('GET', '/api/planner/plans', { token: sam })).json.plans[0].id
+    const put = (id, body, token = sam) => api('PUT', `/api/planner/plans/${id}`, { token, body })
+    const list = async (week) => (await api('GET', `/api/planner/shopping?week=${week}`, { token: sam })).json
+    await api('POST', '/api/planner/shopping/items', { token: sam, body: { week: '2027-09-10', name: 'mint' } })
+    p = await put(second, { start: '2027-09-10' }, chloe)
+    eq('plans: two nights off the start', [p.json?.plan?.start, p.json?.plan?.nights, p.json?.plan?.end], ['2027-09-10', 5, '2027-09-14'])
+    eq('plans: its list moves too, joining one already there', [(await list('2027-09-10')).items.map((i) => i.name).sort(), (await list('2027-09-10')).to], [['basil', 'mint'], '2027-09-14'])
+    eq('plans: nothing left on the old date', (await list('2027-09-08')).items, [])
+    p = await put(second, { start: '2027-09-05' })
+    eq('plans: nights back on the start, never into the plan before', [p.json?.plan?.start, p.json?.plan?.end], ['2027-09-08', '2027-09-14'])
+    eq('plans: the plan before is untouched', p.json?.plans?.[1]?.end, '2027-09-07')
+    eq('plans: cannot drop every night', (await put(second, { start: '2027-09-15' })).status, 400)
+    eq('plans: bad first night rejected', (await put(second, { start: 'friday' })).status, 400)
+    eq('plans: nothing to change rejected', (await put(second, {})).status, 400)
     eq('plans: 30 nights rejected', (await api('POST', '/api/planner/plans', { token: sam, body: { start: '2027-10-01', nights: 30 } })).status, 400)
     eq('plans: bad date rejected', (await api('POST', '/api/planner/plans', { token: sam, body: { start: 'friday' } })).status, 400)
     eq('plans: another household sees none', (await api('GET', '/api/planner/plans', { token: alex })).json?.plans, [])
@@ -912,6 +927,8 @@ async function runShopping({ sam, chloe, alex, palak, cabbage, curry }) {
   r = await suggest(chloe, cabbage.id)
   eq('usual: added to a list, it is ours', r.json?.usual?.map((u) => [u.name, u.ai]).sort(), [['Garlic', false], ['Onion', true]])
   eq('usual: a meal we already shop for is not re-asked', (await suggest(sam, curry.id)).json?.usual?.map((u) => u.name).sort(), ['Coriander', 'Tinned tomatoes', 'onions'])
+  r = await api('POST', `/api/planner/shopping/usual/${curry.id}`, { token: sam, body: { more: true } })
+  eq('usual: more asks AI anyway and keeps ours', [r.json?.usual?.some((u) => u.ai && u.name === 'Garlic'), r.json?.usual?.find((u) => u.name === 'Coriander')?.ai], [true, false])
   eq('usual: another household’s meal 404', (await suggest(alex, cabbage.id)).status, 404)
   await api('DELETE', `/api/planner/slots/${day(4)}`, { token: sam })
 

@@ -1167,8 +1167,9 @@ GET    /api/planner/plans                 -> 200 { ok:true, plans:[{ id, start, 
 POST   /api/planner/plans { start, nights=7 } -> 200 { ok:true, plan, plans }   # start a plan on any night
                                        # (1–28 nights). A plan running past it ends the night before; one starting
                                        # on the same night is replaced; it stops before a later plan
-PUT    /api/planner/plans/:id { nights } -> 200 { ok:true, plan, plans }   # more or fewer nights, never into
-                                       # the next plan. A plan's shopping list (keyed by its start) runs to its end
+PUT    /api/planner/plans/:id { nights?, start? } -> 200 { ok:true, plan, plans }   # nights at either end, never into
+                                       # the plan before or after. start moves the first night and keeps the last;
+                                       # its shopping list moves with it, and dropped nights keep their dinners. A plan's shopping list (keyed by its start) runs to its end
 GET    /api/planner/week?start=&days= -> nights from start, `days` of them (1–42, default 7): the rolling plan
 GET    /api/planner/shopping/lists        -> 200 { ok:true, lists:[{ from, to }] }   # recent, newest first
 PUT    /api/planner/shopping/range { week, to } -> 200 { ok:true, ...shopping payload }   # the nights a list
@@ -1272,7 +1273,7 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   ```
   GET    /api/planner/shopping?week=YYYY-MM-DD -> { week, items[], nights:[{ entryId, date, dishId, optionIds }],
                                                     usual:{ <dishId>: [{ name, qty, ai }] } }
-  POST   /api/planner/shopping/usual/:dishId { optionIds? } -> { usual:[{ name, qty, ai }] }   # never shopped for: AI, saved
+  POST   /api/planner/shopping/usual/:dishId { optionIds?, more? } -> { usual:[{ name, qty, ai }] }   # never shopped for, or more:true: AI, saved
   POST   /api/planner/shopping/items { week, name, qty?, dishId?, section? } -> 201 { item }
   PUT    /api/planner/shopping/items/:id { checked?, qty?, section? } -> { item }
   DELETE /api/planner/shopping/items/:id[?dishId=] -> { item|null }   # with dishId: only that meal's claim
@@ -1286,11 +1287,13 @@ POST   /api/planner/parse-week { start, text, ai? } -> 200 { ok:true, items:[{ d
   a word list (packaging and pantry words first, so "tinned tomatoes" is
   Ambient; fridge, freezer and fresh produce are Cold) → AI → Ambient. Market
   is never guessed. Adding an item for a meal saves it to that meal's usuals.
-  A meal with no usuals yet gets its ingredients from AI (§7) once: they are
+  Ingredients are only suggested when asked for ("Suggest ingredients" on a
+  meal's step). A meal with no usuals yet then gets them from AI (§7) once: they are
   saved as its usuals with `source` ai (`ai: true`), so the same list is
   offered every time without asking again, and become `added` when put on a
   list. They are offered as pre-ticked suggestions; nothing goes on a list
-  until we add it. AI unavailable: nothing is saved and the builder is empty.
+  until we add it. `more: true` asks AI even when
+  there are usuals, adding only what is missing. AI unavailable: nothing is saved and the builder is empty.
   `cli.js planner sections --email` (or `scripts/hl planner-sections EMAIL`)
   loads known sections from JSON on stdin.
 - **Chicken and lunches** — a lunch every day, one person's, planned on the

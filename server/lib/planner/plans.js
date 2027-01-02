@@ -72,16 +72,46 @@ export function startPlan(db, householdId, { start, nights = 7 }) {
   })
 }
 
-/** One more night, or one fewer; never running into the next plan. */
-export function setPlanNights(db, householdId, id, nights) {
-  let n = clampNights(nights)
+/** A plan's shopping list is keyed by its first night, so it moves when that does. A list already there joins it. */
+function moveShopping(db, householdId, from, to) {
+  const find = db.prepare('SELECT id FROM shopping_lists WHERE household_id = ? AND week_start = ?')
+  const list = find.get(householdId, from)
+  if (!list) return
+  const there = find.get(householdId, to)
+  if (there) {
+    // The same item on both: the plan's own line is kept.
+    db.prepare('UPDATE OR IGNORE shopping_items SET list_id = ? WHERE list_id = ?').run(list.id, there.id)
+    db.prepare('DELETE FROM shopping_lists WHERE id = ?').run(there.id)
+  }
+  db.prepare('UPDATE shopping_lists SET week_start = ? WHERE id = ?').run(to, list.id)
+}
+
+/**
+ * Add or drop nights at either end: `start` moves the first night (the last
+ * one stays put unless `nights` is given too), `nights` moves the last. Never
+ * into the plan before or after. Dinners on dropped nights are kept, so
+ * adding the night back brings them back.
+ */
+export function changePlan(db, householdId, id, { start, nights }) {
+  if (start !== undefined) requireDay(start, 'start')
+  if (start === undefined || nights !== undefined) clampNights(nights)
   return withTx(db, () => {
     const row = db.prepare('SELECT * FROM meal_plans WHERE id = ? AND household_id = ?').get(String(id), householdId)
     if (!row) throw new HttpError(404, 'That plan was not found')
+    const end = addDays(row.start_date, row.nights - 1)
+    let first = start ?? row.start_date
+    if (first > end) throw new HttpError(400, 'A plan needs at least one night')
+    const before = db.prepare('SELECT * FROM meal_plans WHERE household_id = ? AND start_date < ? ORDER BY start_date DESC LIMIT 1').get(householdId, row.start_date)
+    if (before && first < row.start_date) {
+      const free = addDays(before.start_date, before.nights)
+      if (first < free) first = free
+    }
+    let n = clampNights(nights ?? daysBetween(first, end) + 1)
     const next = db.prepare('SELECT start_date FROM meal_plans WHERE household_id = ? AND start_date > ? ORDER BY start_date LIMIT 1').get(householdId, row.start_date)
-    if (next) n = Math.min(n, daysBetween(row.start_date, next.start_date))
-    db.prepare('UPDATE meal_plans SET nights = ? WHERE id = ?').run(n, row.id)
-    const plan = payload({ ...row, nights: n })
+    if (next) n = Math.min(n, daysBetween(first, next.start_date))
+    db.prepare('UPDATE meal_plans SET start_date = ?, nights = ? WHERE id = ?').run(first, n, row.id)
+    if (first !== row.start_date) moveShopping(db, householdId, row.start_date, first)
+    const plan = payload({ ...row, start_date: first, nights: n })
     syncShopping(db, householdId, plan)
     return plan
   })

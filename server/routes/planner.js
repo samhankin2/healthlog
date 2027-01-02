@@ -16,7 +16,7 @@ import { clearSlot, copyWeek, linkSlot, moveSlot, requireDay, setSlot, weekDays,
 import { addFreezer, freezerList, reviewQueue, setFreezerPortions, setReview, updateEntry } from '../lib/planner/review.js'
 import { deletePhoto, photoFile, readRawBody, savePhoto } from '../lib/planner/photos.js'
 import { historyPayload, parseReviewLine, snooze } from '../lib/planner/insights.js'
-import { plansList, setPlanNights, startPlan } from '../lib/planner/plans.js'
+import { changePlan, plansList, startPlan } from '../lib/planner/plans.js'
 import fs from 'node:fs'
 import {
   addFlavours, addLunchNote, clearLunch, flavourDetail, lunchesForShopping, lunchesPayload, removeLunchNote, setLunch, setOfficeDays, suggestLunches, suggestSides, updateFlavour,
@@ -443,7 +443,7 @@ export function registerPlannerRoutes(router) {
   router.put('/api/planner/plans/:id', async ({ req, res, params }) => {
     const { db, householdId } = plannerContext(req)
     const body = asObject(await readJsonBody(req))
-    const plan = setPlanNights(db, householdId, params.id, body.nights)
+    const plan = changePlan(db, householdId, params.id, { start: body.start, nights: body.nights })
     sendJson(res, 200, { ok: true, plan, plans: plansList(db, householdId) })
   })
 
@@ -471,11 +471,11 @@ export function registerPlannerRoutes(router) {
     sendJson(res, 201, { ok: true, item })
   })
 
-  // A meal we've never shopped for: its ingredients from AI, saved as its usual (or what's saved already).
+  // Asked for by the person: a meal's ingredients from AI, saved as its usual (or what's saved already, unless `more`).
   router.post('/api/planner/shopping/usual/:dishId', async ({ req, res, params }) => {
     const { db, householdId } = plannerContext(req)
     const body = asObject(await readJsonBody(req))
-    sendJson(res, 200, { ok: true, usual: await suggestUsual(db, householdId, params.dishId, body.optionIds ?? []) })
+    sendJson(res, 200, { ok: true, usual: await suggestUsual(db, householdId, params.dishId, body.optionIds ?? [], { more: body.more === true }) })
   })
 
   router.put('/api/planner/shopping/items/:id', async ({ req, res, params }) => {
